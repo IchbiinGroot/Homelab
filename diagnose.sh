@@ -28,7 +28,7 @@ LOCK="${LIBEXEC}/arr-update.lock"
 MOUNT_PT="${ROOT}/mnt/nas"
 LOG_DIR="${ROOT}/log"
 SENTINEL="${ROOT}/run/nas.mounted"
-AGENTS=("de.brennbach.nas-mount" "de.brennbach.jellyfin" "de.brennbach.sonarr" "de.brennbach.radarr" "de.brennbach.lidarr" "de.brennbach.prowlarr" "de.brennbach.bazarr")
+AGENTS=("de.brennbach.nas-mount" "de.brennbach.jellyfin" "de.brennbach.seerr" "de.brennbach.sonarr" "de.brennbach.radarr" "de.brennbach.lidarr" "de.brennbach.prowlarr" "de.brennbach.bazarr" "de.brennbach.recyclarr")
 JELLYFIN_APP="/Applications/Jellyfin.app"
 
 OUT="/tmp/jellyfin-diag-$(date +%Y%m%d-%H%M%S).txt"
@@ -200,14 +200,15 @@ for b in Sonarr Radarr Lidarr Prowlarr; do
   cmd "xattr -l '/Applications/${b}.app' 2>&1 | head -3"
   cmd "ls -ld '/Applications/${b}.app' 2>&1"
 done
-cmd 'ls -l /opt/homebrew/opt/bazarr/bin/bazarr /usr/local/opt/bazarr/bin/bazarr 2>&1'
+cmd 'ls -l /opt/homebrew/opt/bazarr/bin/bazarr /usr/local/opt/bazarr/bin/bazarr /opt/homebrew/bin/recyclarr /usr/local/bin/recyclarr 2>&1'
 cmd 'lsof -nP -iTCP:8989 -iTCP:7878 -iTCP:8686 -iTCP:9696 -iTCP:6767 -sTCP:LISTEN 2>&1 || echo "no *Arr ports listening"'
-cmd "ls -ld ${ROOT}/sonarr ${ROOT}/radarr ${ROOT}/lidarr ${ROOT}/prowlarr ${ROOT}/bazarr 2>&1"
+cmd "ls -ld ${ROOT}/sonarr ${ROOT}/radarr ${ROOT}/lidarr ${ROOT}/prowlarr ${ROOT}/bazarr ${ROOT}/recyclarr 2>&1"
 
 ###############################################################################
 sec "9. Logs"
 for f in nas-mount.err.log nas-mount.out.log jellyfin.err.log jellyfin.out.log \
-         sonarr.err.log radarr.err.log lidarr.err.log prowlarr.err.log bazarr.err.log; do
+         sonarr.err.log radarr.err.log lidarr.err.log prowlarr.err.log bazarr.err.log seerr.err.log seerr.out.log\
+         recyclarr.err.log recyclarr.out.log; do
   printf '\n----- %s -----\n' "$f"
   if [ -f "${LOG_DIR}/${f}" ]; then
     printf '  modified: %s   size: %s\n' \

@@ -104,6 +104,7 @@ ARR_PORTS=(
   "lidarr|8686"
   "prowlarr|9696"
   "bazarr|6767"
+  "seerr|5055"
 )
 PORTS="$(printf '%s\n' "${ARR_PORTS[@]}" | cut -d'|' -f2 | tr '\n' ' ')"
 
@@ -224,7 +225,7 @@ for arg in "$@"; do
     --force)  FORCE=1 ;;
     --selftest) SELFTEST=1 ;;
     --status) STATUS_ONLY=1 ;;
-    sonarr|radarr|lidarr|prowlarr|bazarr) ONLY_APP="$arg" ;;
+    sonarr|radarr|lidarr|prowlarr|bazarr|recyclarr) ONLY_APP="$arg" ;;
     *) die "unknown argument: $arg" ;;
   esac
 done
@@ -567,6 +568,12 @@ if [ "$STATUS_ONLY" -eq 1 ]; then
     warn "no brew binary found - Bazarr cannot be updated automatically"; MISSING=1
   fi
 
+  say "Recyclarr"
+  if [ -n "${BREW:-}" ] && [ "$ADMIN_OK" -eq 1 ]; then
+    sudo -u "$ADMIN" -H "$BREW" list --versions recyclarr 2>&1 | sed 's/^/     /' \
+      || warn "recyclarr is not installed via brew"
+  fi
+
   printf '\n'
   [ "$MISSING" -eq 0 ] && ok "the unattended path looks healthy" \
     || warn "problems above - see each line"
@@ -591,7 +598,7 @@ acquire_lock
 # instead; §5 hands them back to the mount agent at the end.
 say "Stopping the *Arr agents"
 STOPPED=""
-for n in sonarr radarr lidarr prowlarr bazarr; do
+for n in sonarr radarr lidarr prowlarr bazarr seerr; do
   label="de.brennbach.${n}"
   launchctl print "gui/${SVC_UID}/${label}" >/dev/null 2>&1 || continue
   launchctl bootout "gui/${SVC_UID}/${label}" 2>/dev/null || true
@@ -886,6 +893,90 @@ if [ -z "$ONLY_APP" ] || [ "$ONLY_APP" = "bazarr" ]; then
 fi
 
 ###############################################################################
+## §3b Recyclarr
+###############################################################################
+
+if [ -z "$ONLY_APP" ] || [ "$ONLY_APP" = "recyclarr" ]; then
+  if [ "$RESIGN_ONLY" -eq 1 ]; then
+    skip "recyclarr needs no signing"
+  else
+    say "Recyclarr"
+    BREW="$(find_brew || true)"
+    if [ -z "$BREW" ]; then
+      warn "no brew binary found - Recyclarr cannot be installed"
+    elif [ "$ADMIN_OK" -eq 0 ]; then
+      warn "skipping Recyclarr: SUDO_USER='${ADMIN}' is not a real account."
+    else
+      ok "brew: ${BREW} (as ${ADMIN})"
+      
+      ADMIN_TEMP="/Users/$ADMIN/Library/Caches/Homebrew/Temp"
+      sudo -u "$ADMIN" mkdir -p "$ADMIN_TEMP"
+
+      sudo -u "$ADMIN" -H env HOMEBREW_TEMP="$ADMIN_TEMP" "$BREW" tap recyclarr/recyclarr >/dev/null 2>&1 || true
+      sudo -u "$ADMIN" -H env HOMEBREW_TEMP="$ADMIN_TEMP" "$BREW" trust recyclarr/recyclarr >/dev/null 2>&1 || true
+      
+      if sudo -u "$ADMIN" -H env HOMEBREW_TEMP="$ADMIN_TEMP" "$BREW" list --versions recyclarr >/dev/null 2>&1; then
+        sudo -u "$ADMIN" -H env HOMEBREW_TEMP="$ADMIN_TEMP" "$BREW" upgrade recyclarr 2>&1 | sed 's/^/     /' \
+          || warn "brew upgrade recyclarr failed - see above"
+      else
+        sudo -u "$ADMIN" -H env HOMEBREW_TEMP="$ADMIN_TEMP" "$BREW" install recyclarr 2>&1 | sed 's/^/     /' \
+          || warn "brew install recyclarr failed - see above"
+      fi
+    fi
+    if [ -x "${BREW_PREFIX}/bin/recyclarr" ]; then
+      ok "recyclarr at ${BREW_PREFIX}/bin/recyclarr"
+    else
+      warn "recyclarr not at ${BREW_PREFIX}/bin/recyclarr"
+    fi
+  fi
+fi
+
+
+###############################################################################
+## §3c Seerr
+###############################################################################
+
+if [ -z "$ONLY_APP" ] || [ "$ONLY_APP" = "seerr" ]; then
+  if [ "$RESIGN_ONLY" -eq 1 ]; then
+    skip "seerr needs no signing"
+  else
+    say "Seerr (Build from source)"
+    BREW="$(find_brew || true)"
+    if [ -z "$BREW" ]; then
+      warn "no brew binary found - Seerr cannot be installed"
+    elif [ "$ADMIN_OK" -eq 0 ]; then
+      warn "skipping Seerr: SUDO_USER='${ADMIN}' is not a real account."
+    else
+      ok "brew: ${BREW} (as ${ADMIN})"
+
+      for pkg in git node pnpm; do
+        if ! sudo -u "$ADMIN" -H "$BREW" list --versions "$pkg" >/dev/null 2>&1; then
+          sudo -u "$ADMIN" -H "$BREW" install "$pkg" 2>&1 | sed 's/^/     /' \
+            || warn "brew install $pkg failed"
+        fi
+      done
+
+      SEERR_DIR="${ROOT}/seerr"
+      PNPM_BIN="${BREW_PREFIX}/bin/pnpm"
+      GIT_BIN="${BREW_PREFIX}/bin/git"
+
+      if [ ! -d "$SEERR_DIR/.git" ]; then
+        sudo -u "$SVC_USER" -H "$GIT_BIN" clone https://github.com/seerr-team/seerr.git "$SEERR_DIR" 2>&1 | sed 's/^/     /'
+      else
+        sudo -u "$SVC_USER" -H sh -c "cd '$SEERR_DIR' && '$GIT_BIN' pull" 2>&1 | sed 's/^/     /'
+      fi
+
+      sudo -u "$SVC_USER" -H "$PNPM_BIN" config set store-dir "${SVC_HOME}/.local/share/pnpm/store"
+
+      say "Building Seerr..."
+      sudo -u "$SVC_USER" -H sh -c "cd '$SEERR_DIR' && '$PNPM_BIN' install" 2>&1 | sed 's/^/     /'
+      sudo -u "$SVC_USER" -H sh -c "cd '$SEERR_DIR' && '$PNPM_BIN' build" 2>&1 | sed 's/^/     /'
+    fi
+  fi
+fi
+
+
+###############################################################################
 ## §4 Verify
 ###############################################################################
 
@@ -923,7 +1014,7 @@ done
 
 # Data directories are created and chowned by the nix-darwin activation. If
 # they are missing the rebuild has not run since services.nix gained §0b.
-for n in sonarr radarr lidarr prowlarr bazarr; do
+for n in sonarr radarr lidarr prowlarr bazarr seerr; do
   [ -d "${ROOT}/${n}" ] || { warn "${ROOT}/${n} missing - run darwin-rebuild switch"; MISSING=1; }
 done
 

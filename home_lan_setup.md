@@ -2,6 +2,9 @@
 
 Conceptual design. All commands, paths, credentials and tests live in [home_lan_setup_tutorial.md](home_lan_setup_tutorial.md). All deployment-specific values live in that document's **§0 Inventory**, which is the single source of truth — this document uses role names only.
 
+The recyclarr yaml config file needs to be added to the scripts and be stored at: /usr/local/services/recyclarr/recyclarr.yml
+
+
 ---
 
 ## 1. Purpose and Scope

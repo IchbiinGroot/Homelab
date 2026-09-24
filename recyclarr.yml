@@ -1,0 +1,25 @@
+sonarr:
+  web-1080p-v4:
+    base_url: http://localhost:8989
+    api_key: 5cd54fa955374b36b80fbfba5deb515e
+    
+    quality_definition:
+      type: series
+
+    quality_profiles:
+      - trash_id: 72dae194fc92bf828f32cde7744e51a1 # WEB-1080p Profile ID
+        reset_unmatched_scores:
+          enabled: true
+
+radarr:
+  bluray-1080p:
+    base_url: http://localhost:7878
+    api_key: 4bd797cadba1406bb29b77ec1aaffcaf
+    
+    quality_definition:
+      type: movie
+
+    quality_profiles:
+      - trash_id: d1d67249d3890e49bc12e275d989a7e9 # HD Bluray + WEB
+        reset_unmatched_scores:
+          enabled: true

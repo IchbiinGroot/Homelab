@@ -48,7 +48,7 @@ ROOT="/usr/local/services"
 MOUNT_PT="${ROOT}/mnt/nas"
 LIBEXEC="/usr/local/libexec/brennbach"   # boot-critical scripts, outside /nix
 
-AGENTS=("de.brennbach.jellyfin" "de.brennbach.sonarr" "de.brennbach.radarr" "de.brennbach.lidarr" "de.brennbach.prowlarr" "de.brennbach.bazarr" "de.brennbach.nas-mount")
+AGENTS=("de.brennbach.jellyfin" "de.brennbach.sonarr" "de.brennbach.radarr" "de.brennbach.seerr" "de.brennbach.lidarr" "de.brennbach.prowlarr" "de.brennbach.bazarr" "de.brennbach.recyclarr" "de.brennbach.nas-mount")
 
 # Remnants of the first attempt, cleaned up too.
 OLD_USER="jellyfin"
@@ -339,10 +339,13 @@ if [ "$KEEP_APP" -eq 0 ]; then
       skip "/Applications/$b.app absent"
     fi
   done
-  # Bazarr is a formula, so brew can take it back.
+  # Bazarr and Recyclarr are formulas, so brew can take them back.
   if [ -n "$ADMIN" ] && [ -n "$BREW" ]; then
     sudo -u "$ADMIN" -H "$BREW" uninstall bazarr >/dev/null 2>&1 \
       && ok "brew uninstalled bazarr" || skip "bazarr not installed via brew"
+    sudo -u "$ADMIN" -H "$BREW" uninstall recyclarr >/dev/null 2>&1 \
+      && ok "brew uninstalled recyclarr" || skip "recyclarr not installed via brew"
+    sudo -u "$ADMIN" -H "$BREW" untap recyclarr/recyclarr >/dev/null 2>&1 || true
   fi
 else
   skip "keeping /Applications/Jellyfin.app"

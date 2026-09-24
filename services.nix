@@ -66,6 +66,11 @@ let
     ffmpeg = "/Applications/Jellyfin.app/Contents/MacOS/ffmpeg";
   };
 
+  seerr = {
+    dir = "${root}/seerr";
+    port = 5055;
+  };
+
   ##########################################################################
   ## §0b The *Arr stack
   ##########################################################################
@@ -107,7 +112,7 @@ let
 
   # Everything that needs the NAS mounted before it starts. The mount agent
   # supervises this list; the bootstrap daemon loads it.
-  mediaLabels = [ "de.brennbach.jellyfin" ]
+  mediaLabels = [ "de.brennbach.jellyfin" "de.brennbach.seerr" ]
     ++ (map (a: "de.brennbach.${a.name}") arrApps);
   mediaLabelsSh = lib.concatStringsSep " " mediaLabels;
 
@@ -224,7 +229,7 @@ let
       exit 0
     fi
 
-    for label in de.brennbach.nas-mount ${mediaLabelsSh}; do
+    for label in de.brennbach.nas-mount de.brennbach.recyclarr ${mediaLabelsSh}; do
       /bin/launchctl print "gui/${uidStr}/$label" >/dev/null 2>&1 && continue
       [ -f "${svc.home}/Library/LaunchAgents/$label.plist" ] || continue
       /bin/launchctl bootstrap "gui/${uidStr}" \
@@ -309,6 +314,24 @@ let
     };
   };
 
+  "de.brennbach.seerr" = mkPlist "de.brennbach.seerr" {
+    Label = "de.brennbach.seerr";
+    ProgramArguments = [
+      (if pkgs.stdenv.hostPlatform.isAarch64 then "/opt/homebrew/bin/pnpm" else "/usr/local/bin/pnpm")
+      "start"
+    ];
+    WorkingDirectory = seerr.dir;
+    RunAtLoad = false;
+    KeepAlive = { SuccessfulExit = false; };
+    ThrottleInterval = 10;
+    StandardOutPath = "${logDir}/seerr.out.log";
+    StandardErrorPath = "${logDir}/seerr.err.log";
+    EnvironmentVariables = {
+      HOME = svc.home;
+      PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+    };
+  };
+
   mkPlist = name: attrs:
     pkgs.writeText "${name}.plist" (lib.generators.toPlist { } attrs);
 
@@ -338,12 +361,15 @@ let
       Label = "de.brennbach.recyclarr";
       ProgramArguments = [
         (if pkgs.stdenv.hostPlatform.isAarch64 then "/opt/homebrew/bin/recyclarr" else "/usr/local/bin/recyclarr")
-        "sync" "--app-data" "${root}/recyclarr"
+        "sync"
       ];
-      StartCalendarInterval = [ { Hour = 3; Minute = 15; } ];
       StandardOutPath = "${logDir}/recyclarr.out.log";
       StandardErrorPath = "${logDir}/recyclarr.err.log";
-      EnvironmentVariables = { HOME = svc.home; };
+      EnvironmentVariables = {
+        HOME = svc.home;
+        PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+        RECYCLARR_CONFIG_DIR = "${root}/recyclarr";
+      };
     };
   } // arrAgents;
 
@@ -418,6 +444,7 @@ in
       "${jellyfin.dir}/cache"  "${jellyfin.dir}/log" \
       "${logDir}" "${mountPt}" "${builtins.dirOf sentinel}" \
       "${root}/recyclarr" \
+      "${seerr.dir}" \
       ${lib.concatStringsSep " " (map (a: "\"${root}/${a.name}\"") arrApps)}
 
     # chown -R stops inside the data root because the mount point is NOT under
@@ -426,6 +453,7 @@ in
   /usr/sbin/chown -R ${uidStr}:${gidStr} \
       "${jellyfin.dir}" "${logDir}" "${builtins.dirOf sentinel}" \
       "${root}/recyclarr" \
+      "${seerr.dir}" \
       ${lib.concatStringsSep " " (map (a: "\"${root}/${a.name}\"") arrApps)}
     /usr/sbin/chown ${uidStr}:${gidStr} "${root}" "${mountPt}"
     /bin/chmod 755 "${root}"
