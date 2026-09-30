@@ -931,7 +931,6 @@ if [ -z "$ONLY_APP" ] || [ "$ONLY_APP" = "recyclarr" ]; then
   fi
 fi
 
-
 ###############################################################################
 ## §3c Seerr
 ###############################################################################
@@ -960,17 +959,46 @@ if [ -z "$ONLY_APP" ] || [ "$ONLY_APP" = "seerr" ]; then
       PNPM_BIN="${BREW_PREFIX}/bin/pnpm"
       GIT_BIN="${BREW_PREFIX}/bin/git"
 
+
+# Change the host script's working directory to a path the svc user can read.
+      # This prevents getcwd permission denials in the subshells.
+      cd "$ROOT"
+
       if [ ! -d "$SEERR_DIR/.git" ]; then
         sudo -u "$SVC_USER" -H "$GIT_BIN" clone https://github.com/seerr-team/seerr.git "$SEERR_DIR" 2>&1 | sed 's/^/     /'
       else
         sudo -u "$SVC_USER" -H sh -c "cd '$SEERR_DIR' && '$GIT_BIN' pull" 2>&1 | sed 's/^/     /'
       fi
 
-      sudo -u "$SVC_USER" -H "$PNPM_BIN" config set store-dir "${SVC_HOME}/.local/share/pnpm/store"
+      # 1. Bruteforce-disable engine management by stripping the field.
+      sed -i '' '/"packageManager":/d' "$SEERR_DIR/package.json"
+
+      # 2. Aggressive cleanup of any root-owned leftovers from previous script attempts.
+      rm -rf "$SEERR_DIR/pnpm-store-operation-locks" "$SEERR_DIR/.pnpm-store" "$SEERR_DIR/.pnpm" "$SEERR_DIR/.mock-home"
+
+      # 3. Create a dedicated, nested directory for the pnpm store and a mocked HOME.
+      mkdir -p "$SEERR_DIR/.pnpm/store" "$SEERR_DIR/.mock-home"
+
+      # 4. Clear macOS extended attributes and immutable flags that override POSIX permissions.
+      xattr -rc "$SEERR_DIR" 2>/dev/null || true
+      chflags -R nouchg "$SEERR_DIR" 2>/dev/null || true
+
+      # 5. Guarantee the service account owns the entire directory.
+      chown -R "$SVC_UID:$SVC_UID" "$SEERR_DIR"
 
       say "Building Seerr..."
-      sudo -u "$SVC_USER" -H sh -c "cd '$SEERR_DIR' && '$PNPM_BIN' install" 2>&1 | sed 's/^/     /'
-      sudo -u "$SVC_USER" -H sh -c "cd '$SEERR_DIR' && '$PNPM_BIN' build" 2>&1 | sed 's/^/     /'
+      
+      # 6. Omit the -H flag to prevent sudo from forcing HOME=/Users/svc.
+      # 7. Mock HOME and use NPM_CONFIG_ variables for complete internal path isolation.
+      SUDO_CMD=(sudo -u "$SVC_USER" env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_HOME 
+                HOME="$SEERR_DIR/.mock-home"
+                TMPDIR="/tmp"
+                NPM_CONFIG_STORE_DIR="$SEERR_DIR/.pnpm/store"
+                NPM_CONFIG_CACHE_DIR="$SEERR_DIR/.mock-home/cache"
+                NPM_CONFIG_STATE_DIR="$SEERR_DIR/.mock-home/state")
+
+      "${SUDO_CMD[@]}" sh -c "cd '$SEERR_DIR' && '$PNPM_BIN' install" 2>&1 | sed 's/^/     /'
+      "${SUDO_CMD[@]}" sh -c "cd '$SEERR_DIR' && '$PNPM_BIN' build" 2>&1 | sed 's/^/     /'
     fi
   fi
 fi
