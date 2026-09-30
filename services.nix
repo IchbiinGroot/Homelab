@@ -71,6 +71,11 @@ let
     port = 5055;
   };
 
+  caddy = {
+    dir = "${root}/caddy";
+    bin = "${root}/caddy/caddy"; # Compiled imperatively by deploy_homelab.sh
+  };
+
   ##########################################################################
   ## §0b The *Arr stack
   ##########################################################################
@@ -349,6 +354,38 @@ let
     EnvironmentVariables = { HOME = svc.home; };
   };
 
+  caddyDaemon = {
+    Label = "de.brennbach.caddy";
+    ProgramArguments = [
+      "/usr/local/services/caddy/caddy"
+      "run"
+      "--config" "/usr/local/services/caddy/Caddyfile"
+      "--envfile" "/usr/local/services/caddy/.env"
+    ];
+    WorkingDirectory = "/usr/local/services/caddy";
+    EnvironmentVariables = {
+      HOME = "/usr/local/services/caddy";
+      XDG_DATA_HOME = "/usr/local/services/caddy/data";
+      XDG_CONFIG_HOME = "/usr/local/services/caddy/config";
+    };
+    RunAtLoad = true;
+    KeepAlive = { SuccessfulExit = false; };
+    StandardOutPath = "${logDir}/caddy.out.log";
+    StandardErrorPath = "${logDir}/caddy.err.log";
+  };
+
+  netbirdDaemon = {
+    Label = "de.brennbach.netbird";
+    ProgramArguments = [
+      "/bin/sh" "-c"
+      "/bin/mkdir -p /var/run/netbird && exec ${pkgs.netbird}/bin/netbird service run"
+    ];
+    RunAtLoad = true;
+    KeepAlive = { SuccessfulExit = false; };
+    StandardOutPath = "${logDir}/netbird.out.log";
+    StandardErrorPath = "${logDir}/netbird.err.log";
+  };
+
   arrAgents = builtins.listToAttrs (map (a: {
     name = "de.brennbach.${a.name}";
     value = mkPlist "de.brennbach.${a.name}" (mkArrAgent a);
@@ -387,6 +424,12 @@ in
   system.primaryUser = adminUser;
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
+
+  environment.systemPackages = with pkgs; [
+    go
+    xcaddy
+    netbird
+  ];
 
   # nix-darwin regenerates /etc/nix/nix.conf, so the ssl-cert-file line that
   # bootstrap_nix.sh appends would be dropped on the first switch. Without it
@@ -446,6 +489,38 @@ in
       "${root}/recyclarr" \
       "${seerr.dir}" \
       ${lib.concatStringsSep " " (map (a: "\"${root}/${a.name}\"") arrApps)}
+  
+  echo "[services] creating Caddy directory" >&2
+  /bin/mkdir -p "${caddy.dir}"
+  /usr/sbin/chown root:wheel "${caddy.dir}"
+  /bin/chmod 755 "${caddy.dir}"
+
+  # Install System LaunchDaemons (running as root)
+  for daemon in caddy netbird; do
+    _plist="/Library/LaunchDaemons/de.brennbach.$daemon.plist"
+    if [ "$daemon" = "caddy" ]; then
+      /bin/cp -f "${mkPlist "de.brennbach.caddy" caddyDaemon}" "$_plist"
+    else
+      /bin/cp -f "${mkPlist "de.brennbach.netbird" netbirdDaemon}" "$_plist"
+    fi
+    /usr/sbin/chown root:wheel "$_plist"
+    /bin/chmod 644 "$_plist"
+
+    if /bin/launchctl print system/de.brennbach.$daemon >/dev/null 2>&1; then
+      /bin/launchctl bootout system/de.brennbach.$daemon 2>/dev/null || true
+      _n=0
+      while /bin/launchctl print system/de.brennbach.$daemon >/dev/null 2>&1; do
+        [ "$_n" -ge 10 ] && break
+        /bin/sleep 1
+        _n=$((_n + 1))
+      done
+    fi
+    if /bin/launchctl bootstrap system "$_plist"; then
+      echo "[services] $daemon LaunchDaemon loaded" >&2
+    else
+      echo "[services] WARNING: could not bootstrap the $daemon daemon" >&2
+    fi
+  done
 
     # chown -R stops inside the data root because the mount point is NOT under
     # it, and the mount point itself is chowned non-recursively. This is the
@@ -657,6 +732,10 @@ ${logDir}/session-bootstrap.out.log            root:wheel    644  3     512  $M1
 ${logDir}/session-bootstrap.err.log            root:wheel    644  3     512  $M1D0 NJ
 ${logDir}/recyclarr.out.log                    ${uidStr}:${gidStr} 644 3   512  $M1D0 NJ
 ${logDir}/recyclarr.err.log                    ${uidStr}:${gidStr} 644 3   512  $M1D0 NJ
+${logDir}/caddy.out.log                        root:wheel    644  3     512  $M1D0 NJ
+${logDir}/caddy.err.log                        root:wheel    644  3     512  $M1D0 NJ
+${logDir}/netbird.out.log                      root:wheel    644  3     512  $M1D0 NJ
+${logDir}/netbird.err.log                      root:wheel    644  3     512  $M1D0 NJ
 NEWSYSLOG
     /usr/sbin/chown root:wheel /etc/newsyslog.d/de.brennbach.conf
     /bin/chmod 644 /etc/newsyslog.d/de.brennbach.conf
