@@ -1,5 +1,4 @@
 #!/bin/bash
-#
 # setup.sh - completes what nix-darwin cannot express.
 #
 #   1. sets the service account's password
