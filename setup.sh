@@ -23,7 +23,7 @@ export PATH="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # Bump on every change. The banner prints it, so a stale copy on the target
 # machine is visible in one line of output instead of an hour of confusion.
-SCRIPT_VERSION="2026-09-01.15"
+SCRIPT_VERSION="2026-09-30.02"
 echo "--- $(basename "$0") $SCRIPT_VERSION ---" >&2
 
 
@@ -115,18 +115,114 @@ if [ ! -d "$JELLYFIN_WEB" ]; then
 fi
 ok "webdir and ffmpeg paths verified"
 
-# 1d. Nothing else may hold 8096. The menu-bar Jellyfin.app starts its own
-#     server in whatever GUI session you launch it from - including yours,
-#     e.g. after opening it once to make it appear in the Full Disk Access
-#     list. Our agent then starts, fails to bind, and exits.
-if lsof -nP -iTCP:8096 -sTCP:LISTEN >/dev/null 2>&1; then
-  warn "Something is already listening on port 8096:"
-  lsof -nP -iTCP:8096 -sTCP:LISTEN >&2
-  warn "Quit the Jellyfin menu-bar app (and remove it from Login Items), or"
-  warn "stop the old LaunchDaemon, then re-run. Two servers cannot share 8096."
-  die  "Port 8096 is occupied."
+# 1d. Port 8096 must not be held by a STRAY Jellyfin. The menu-bar Jellyfin.app
+#     starts its own server in whatever GUI session you launch it from -
+#     including yours, e.g. after opening it once to make it appear in the Full
+#     Disk Access list. Our agent then starts, fails to bind, and exits.
+#
+#     What holds the port decides what happens, so nobody has to stop anything
+#     by hand before a re-run:
+#       * a process owned by the service account -> that IS the managed service
+#                                                   (a re-run): left running
+#       * anything else called Jellyfin          -> a stray: stopped here
+#       * anything else at all                   -> not ours to kill: abort
+JF_PORT=8096
+
+# "pid uid command", one line per LISTENing process. The braces and `|| true`
+# are load-bearing: lsof exits 1 when nothing listens, and under pipefail that
+# would kill the assignment that calls this, silently.
+port_listeners() {
+  { lsof -nP -iTCP:"$1" -sTCP:LISTEN -Fpcu 2>/dev/null || true; } | awk '
+    /^p/ { if (pid != "") print pid, uid, cmd; pid = substr($0, 2); uid = ""; cmd = "" }
+    /^u/ { uid = substr($0, 2) }
+    /^c/ { cmd = substr($0, 2) }
+    END  { if (pid != "") print pid, uid, cmd }'
+}
+
+stop_stray_jellyfin() {
+  local pids="$1" app_pids all alive p i
+
+  # The first-attempt LaunchDaemon respawns whatever you kill, so it goes first.
+  if launchctl print system/com.jellyfin.server >/dev/null 2>&1; then
+    launchctl bootout system/com.jellyfin.server >/dev/null 2>&1 || true
+    ok "stopped the old LaunchDaemon com.jellyfin.server"
+  fi
+
+  # Stop the whole app, not only the listener: a menu-bar wrapper left running
+  # would start another server. That means every process whose EXECUTABLE is
+  # inside the bundle and that is not the service account's. The executable
+  # (third ps field), not the whole command line - a shell or editor that merely
+  # has the bundle path among its arguments must not be caught.
+  app_pids="$(ps -axo pid=,uid=,command= \
+    | awk -v svc="$SVC_UID" -v app="${JELLYFIN_APP}/" \
+        '$2 != svc && index($3, app) == 1 { print $1 }' || true)"
+  all="$(printf '%s\n' $pids $app_pids | sort -u | grep -vx -e '' -e "$$" || true)"
+  [ -n "$all" ] || return 0
+
+  warn "stopping stray Jellyfin, pid(s): $(echo $all)"
+  for p in $all; do kill -TERM "$p" 2>/dev/null || true; done
+
+  alive=""
+  for i in $(seq 1 20); do
+    alive=""
+    for p in $all; do
+      if kill -0 "$p" 2>/dev/null; then alive="$alive $p"; fi
+    done
+    [ -n "$alive" ] || break
+    sleep 0.5
+  done
+  if [ -n "$alive" ]; then
+    warn "still running after 10s, sending SIGKILL:$alive"
+    for p in $alive; do kill -KILL "$p" 2>/dev/null || true; done
+    sleep 1
+  fi
+}
+
+LISTENERS="$(port_listeners "$JF_PORT")"
+if [ -z "$LISTENERS" ]; then
+  ok "port $JF_PORT is free"
+else
+  STOP_PIDS=""
+  UNKNOWN=""
+  while read -r pid uid cmd; do
+    [ -n "$pid" ] || continue
+    full="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+    if [ "$uid" = "$SVC_UID" ]; then
+      ok "port $JF_PORT is held by ${cmd} (pid $pid) running as $SVC_USER - the managed service, leaving it alone"
+    elif grep -qi 'jellyfin' <<<"$cmd $full"; then
+      warn "port $JF_PORT is held by a stray Jellyfin: pid $pid, uid $uid, ${full:-$cmd}"
+      STOP_PIDS="$STOP_PIDS $pid"
+    else
+      UNKNOWN="${UNKNOWN}    pid $pid  uid $uid  ${full:-$cmd}
+"
+    fi
+  done <<<"$LISTENERS"
+
+  if [ -n "$UNKNOWN" ]; then
+    warn "Port $JF_PORT is held by something that is neither Jellyfin nor $SVC_USER:"
+    printf '%s' "$UNKNOWN" >&2
+    die  "Port $JF_PORT is occupied by an unrelated process. Stop it, then re-run."
+  fi
+
+  if [ -n "$STOP_PIDS" ]; then
+    stop_stray_jellyfin "$STOP_PIDS"
+
+    # Give the port a moment to be released, then insist: a stray that came
+    # straight back (something respawning it) must not be papered over.
+    REMAIN=""
+    for _ in $(seq 1 30); do
+      REMAIN="$(port_listeners "$JF_PORT" | awk -v svc="$SVC_UID" '$2 != svc' || true)"
+      [ -z "$REMAIN" ] && break
+      sleep 0.5
+    done
+    if [ -n "$REMAIN" ]; then
+      warn "Port $JF_PORT is still held after stopping Jellyfin:"
+      printf '    %s\n' "$REMAIN" >&2
+      die  "Something keeps restarting it. Look for a login item or LaunchDaemon that starts Jellyfin."
+    fi
+    ok "stray Jellyfin stopped, port $JF_PORT is free"
+  fi
 fi
-ok "port 8096 is free"
 
 ###############################################################################
 ## §2 Service account password + auto-login

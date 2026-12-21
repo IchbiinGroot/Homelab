@@ -12,7 +12,7 @@
 set -uo pipefail
 export PATH="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-SCRIPT_VERSION="2026-09-05.19"
+SCRIPT_VERSION="2026-10-01.01"
 
 ###############################################################################
 ## Inventory - MUST match services.nix §0
@@ -164,6 +164,27 @@ note "newsyslog -n is a dry run: it prints what it WOULD rotate and why, without
 cmd 'pmset -g sched 2>&1'
 cmd 'pmset -g custom 2>&1 | grep -iE "sleep|womp|autorestart" | head -12'
 note "StartCalendarInterval fires on wake if the Mac was asleep, but a run is missed outright if it was powered off."
+
+###############################################################################
+sec "6d. Access control: packet filter, matcher sync, power"
+note "pf-lockdown must show a block rule for 80/443 on the physical ports. caddy-sync should log 'Sync complete.' or nothing; repeated errors mean the matchers are frozen at their last good state."
+cmd "pfctl -s info 2>&1 | head -3"
+cmd "pfctl -sr 2>&1 | grep -E 'block drop in quick on' || echo 'NO lockdown rule is loaded'"
+cmd "ls -l /etc/pf.brennbach.conf 2>&1"
+cmd "ifconfig utun100 2>&1 | head -3"
+for d in pf-lockdown caddy-sync; do
+  cmd "ls -l /Library/LaunchDaemons/de.brennbach.${d}.plist 2>&1"
+  cmd "launchctl print system/de.brennbach.${d} 2>&1 | grep -E 'state|last exit|runs|run interval' | head -8"
+  cmd "tail -8 ${LOG_DIR}/${d}.out.log 2>&1"
+  cmd "tail -8 ${LOG_DIR}/${d}.err.log 2>&1"
+done
+cmd "ls -l ${ROOT}/caddy/netbird.token ${ROOT}/caddy/services.json ${ROOT}/caddy/matchers.caddy 2>&1"
+note "The token itself is never printed."
+cmd "cat ${ROOT}/caddy/matchers.caddy 2>&1"
+cmd "sed -n '/BEGIN brennbach-caddy/,/END brennbach-caddy/p' /etc/hosts"
+cmd "${ROOT}/caddy/caddy list-modules 2>/dev/null | grep -E '^(dns\.providers\.ionos|http\.handlers\.rate_limit)$' || echo 'Caddy binary is missing ionos or rate_limit'"
+cmd "pmset -g custom 2>&1 | grep -iE ' sleep|autorestart|womp'"
+note "Expect: sleep 0 on both AC and battery, autorestart 1."
 
 ###############################################################################
 sec "7. The mount - and WHO made it"

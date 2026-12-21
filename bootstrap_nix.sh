@@ -33,7 +33,7 @@ export PATH="${PATH:+$PATH:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 # Bump on every change. The banner prints it, so a stale copy on the target
 # machine is visible in one line of output instead of an hour of confusion.
-SCRIPT_VERSION="2026-09-05.21"
+SCRIPT_VERSION="2026-10-01.01"
 echo "--- $(basename "$0") $SCRIPT_VERSION ---" >&2
 
 
@@ -47,7 +47,7 @@ echo "--- $(basename "$0") $SCRIPT_VERSION ---" >&2
 DARWIN_DIR="/etc/nix-darwin"
 
 # Files this script expects to find next to itself.
-NEEDED=("flake.nix" "services.nix")
+NEEDED=("flake.nix" "services.nix" "sync.sh")
 
 NIX_BIN="/nix/var/nix/profiles/default/bin/nix"
 NIX_PROFILE_SH="/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh"
@@ -362,7 +362,7 @@ sudo chown root:wheel "$DARWIN_DIR"
 sudo chmod 755 "$DARWIN_DIR"
 
 say "Copying the scripts next to this one into ${DARWIN_DIR}"
-for f in "${NEEDED[@]}" setup.sh teardown.sh install_arr.sh diagnose.sh bootstrap_nix.sh repair_shell.sh; do
+for f in "${NEEDED[@]}" setup.sh teardown.sh install_arr.sh diagnose.sh bootstrap_nix.sh repair_shell.sh activate_services.sh Caddyfile services.json; do
   [ -f "${SRC_DIR}/${f}" ] || { skip "${f} not present next to this script"; continue; }
   # If this script is being run FROM ${DARWIN_DIR} - a perfectly reasonable way
   # to keep everything in one place - source and destination are the same file.
@@ -458,6 +458,18 @@ if [ ! -x "${DARWIN_DIR}/setup.sh" ]; then
   warn "Copy it there and run: sudo ${DARWIN_DIR}/setup.sh"
 else
   sudo "${DARWIN_DIR}/setup.sh"
+fi
+
+say "Caddy and NetBird"
+
+# Interactive (IONOS API key, NetBird setup key), so it runs BEFORE the slow
+# *Arr download: every prompt happens up front and the long step is unattended.
+if [ -x "${DARWIN_DIR}/activate_services.sh" ] && [ -f "${DARWIN_DIR}/Caddyfile" ]; then
+  sudo "${DARWIN_DIR}/activate_services.sh" \
+    || warn "activate_services.sh reported problems - see above.
+       Re-run: sudo ${DARWIN_DIR}/activate_services.sh"
+else
+  skip "activate_services.sh or Caddyfile not present - skipping Caddy/NetBird"
 fi
 
 say "The *Arr stack"
