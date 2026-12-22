@@ -69,17 +69,23 @@ exclusions are still to be finalised — `OPEN_QUESTIONS.md` Q-BKP1.)
 - If the NAS is unmounted at backup time: **retry later** — practically, the
   next scheduled run (the weekly update check is the natural retry point).
   Never delete old backups on a failed/unmounted attempt; fail-static.
-- **Secrets are never backed up.** `kcpassword`, `nsmb.conf` /
-  `.nas_credentials`, split secret files: restore = re-run
-  `install --env` from the master `.env`. (This is accepted as the restore
-  story; if a gap appears, it is Q-BKP4, not a reason to back secrets up.)
+- **Secrets are never backed up** (Q-BKP4, decided). `kcpassword`,
+  `nsmb.conf` / `.nas_credentials`, split secret files: restore = re-run
+  `install --env` from the master `.env` — the named file always brings
+  the system to the same position via a re-split. Without `--env`, install
+  searches for the existing split secret files and stops with a hard fail
+  if not all are found; there is no separate secret-restore path.
+  (`INSTALL.md` §1.)
 - **Caddy needs no backup** — its config is regenerable from
   `homelab.toml` + the generated `services.json`. Same for Recyclarr
   (generated from install-time keys).
-- Standalone `homelab restore` vs. rollback-only inside `update` is still
-  open (`OPEN_QUESTIONS.md` Q-BKP5). Until decided, rollback inside
-  `update` (restore snapshot, re-sign, restart via mount tick) is the
-  working assumption.
+- **Standalone `homelab restore` exists** (Q-BKP5, decided):
+  `homelab restore [--app <name>...] [--backup-root PATH]`, `--app`
+  omitted = all restorable apps. `homelab install --env … --restore` runs
+  the full install first, then the same restore function (`INSTALL.md`
+  §2.1). Rollback inside `update` (restore snapshot, re-sign, restart via
+  mount tick) remains the per-update failure path. Per-service contents
+  are still Q-BKP1.
 
 ## 4. Allowances after update (Full Disk Access)
 

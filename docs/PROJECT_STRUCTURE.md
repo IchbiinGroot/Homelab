@@ -61,9 +61,9 @@ Decided by the agent, override freely — these are defaults, not user calls:
   (`HOMELAB.md` §3); how an upgrade atomically replaces a running binary
   without breaking in-flight ticks is a Phase 4 design point — do not invent
   a replace-in-place scheme that can leave a half-written executable.
-  Gatekeeper handling on a second Mac is an open question
-  (`OPEN_QUESTIONS.md` Q-P1) because it depends on signing/notarisation,
-  which is currently undecided.
+  Binary delivery is decided (Q-P1): single machine only, unsigned
+  binary, local copy + `chmod +x`, no Developer ID signing or
+  notarisation (`docs/INSTALL.md` §1).
 
 ## 5. CI
 

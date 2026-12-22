@@ -80,6 +80,21 @@ Rust logic (★) vs. plist-only:
 Still open before Phase 4: per-job env (`PATH`, `SUDO_USER`, `HOME`, XDG for
 Caddy) and exact log paths, confirmed against this table
 (`OPEN_QUESTIONS.md` Q-SVC1). No Phase 4 without the confirmed table.
+The confirmation should also cover whether macOS 27 still needs the
+30 s `session-bootstrap` tick.
+
+**Why the three supervisory jobs cannot be merged** (Q-SVC1 follow-up):
+`pf-lockdown` (system/root, 120 s) regenerates the pf ruleset from
+`/etc/pf.conf` and blocks 80/443 on the physical interfaces, with a
+`pfctl -n` dry-run first; `session-bootstrap` (system/root, 30 s) loads
+the `gui/470` agents once a GUI session exists, closing the macOS
+login-scan gap; `nas-mount` (gui/470/`svc`, 60 s) mounts the SMB share,
+writes the sentinel, and kickstarts the mount-gated media apps only when
+the probe path passes. None of them waits for the NAS mount, and neither
+of the first two can merge into `nas-mount`: different launchd domains
+and privileges, and `nas-mount` is itself one of the agents
+`session-bootstrap` loads (chicken-and-egg). One responsibility per
+dæmon — the five supervisory jobs stay separate.
 
 ## 5. Plist generation
 

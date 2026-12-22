@@ -2,7 +2,9 @@
 
 > **Status:** Updated 2026-12-22. Caddy and access control are decided
 > (Q-CAD1/Q-CAD2) and live in `docs/CADDY_AND_ACCESS.md`, the ground truth
-> for Caddy — this document only summarises Caddy's job. Decisions made
+> for Caddy — this document only summarises Caddy's job. Install,
+> uninstall and rollback are decided (Q-INST1/Q-INST2/Q-P1) and live in
+> `docs/INSTALL.md` — this document only summarises their job. Decisions made
 > in the second planning pass now live in dedicated specs under `docs/` — read those instead of this
 > document for detail: `docs/PROJECT_STRUCTURE.md`,
 > `docs/CONFIG_AND_SECRETS.md`, `docs/SERVICE_REGISTRY.md`,
@@ -45,8 +47,10 @@ supervisor — driven by a **`.env` file that is consumed once at install time
 and then split into individual secret files**, so that
 
 1. no shell knowledge is needed to operate or change the system;
-2. installing it on another machine is _copy binary + `.env`, run
-   `homelab install --env <path>`_;
+2. reinstalling the single Mac is _copy binary + `homelab.toml` +
+   `.env`, run `homelab install --env <path>`_ — install, uninstall and
+   rollback are specified in `docs/INSTALL.md`; this document only
+   summarises them;
 3. every behaviour is unit- and integration-testable (the current scripts are
    mostly untested — `sync.sh`'s `jq` filters were reviewed, never executed);
 4. a status check is a flag on the same binary (design deferred to its own
@@ -57,9 +61,11 @@ runtime input. `homelab install --env <path>` reads it once and splits it into
 per-service secret files, each 0600 and owned by the one process that needs it
 (§4.3). Daemons never see a general-purpose `.env`. The working copy on the
 target is deleted after the split; the master copy lives in the password
-manager. Re-running `install` with `--env` re-splits (the rotation path);
-re-running without it reuses the existing split files and never fails for a
-missing `.env` — that is what makes install idempotent.
+manager. The `--env` source file itself is deleted only at the end of a
+fully successful install (`docs/INSTALL.md` §2). Re-running `install`
+with `--env` re-splits (the rotation path); re-running without it reuses
+the existing split files and never fails for a missing `.env` — that is
+what makes install idempotent.
 
 ---
 
@@ -254,7 +260,9 @@ coherent:
 1. **Installer** (`homelab install`): creates the user, installs Homebrew and
    all apps, splits secrets, and _generates_ the launchd plists from the
    service registry (§4.2). After install, launchd owns the plists; Rust
-   only touches them again when a plist actually changed.
+   only touches them again when a plist actually changed. The fixed order,
+   idempotency/rollback rules and `uninstall` contract are specified in
+   `docs/INSTALL.md` (§1–§4); this section only states the role.
 2. **Supervisor** (the five supervisory jobs): launchd runs narrow,
    short-lived Rust ticks — `daemon sync`, `daemon mount`,
    `daemon bootstrap-session`, `daemon pf`, and the weekly `homelab update`.
@@ -346,39 +354,47 @@ binary — the opposite of "one Rust file + one `.env`". The Rust toolchain
 (rustup) is a dev-machine-only concern; the target never needs it. Rust
 wraps the same CLIs Nix used (`dscl`, `defaults`, `pmset`, `launchctl`,
 `networksetup`, `pfctl`, `brew`, `codesign`, `xcaddy`) — no FFI/Swift Mac
-APIs. Package pinning is weaker than `flake.lock` (brew versions); mitigate
-by recording expected versions in `homelab.toml` and warning on drift.
-Rollback is `install --dry-run` diffs, plist backups, and `uninstall` —
+APIs. Brew versions are not pinned and there is no drift check — the
+weekly update moves to newest stable (`docs/CONFIG_AND_SECRETS.md` §1).
+Rollback is specified in `docs/INSTALL.md` §2 (current-run changes only,
+never user generation) plus `uninstall` (`docs/INSTALL.md` §4) —
 acceptable for a one-machine homelab, not a fleet.
 
-- **`homelab.toml`** (committed, non-secret): everything in §3 — paths, ports,
-  labels, NAS host/share/user/probe, schedules, NetBird base URL, group
-  mapping, expected brew versions. This replaces all eight hand-copied §0
-  inventory blocks.
-- **`--env <path>` on `homelab install`** (decided): the explicit, idempotent
-  way to say where the installer input lives. Behaviour: `--env` given →
-  validate mode ≤ 0600, split secrets, delete the working copy after a
-  successful split; `--env` omitted → reuse existing split files, never fail
-  for a missing `.env`. Secrets land only where §1's table says they go.
-  OS-mandated files (`/etc/kcpassword`, `nsmb.conf`,
-  `/usr/local/services/.nas_credentials`) are generated from the split, as
-  before. `svc`'s password is still generated randomly and never stored in
-  `*Arr` API keys are **generated at runtime** inside the apps at install
-  time (fixed install order) and then passed to consumers — written into
-  Sonarr/Radarr's settings files and into the generated `recyclarr.yml`
-  (0600, `svc`-owned). The committed `recyclarr.yml` with plaintext keys
-  is retired. See `docs/CONFIG_AND_SECRETS.md` §3.
+- **`homelab.toml`** (committed, non-secret): the single inventory —
+  paths, ports, labels, NAS host/share/user/probe, schedules, NetBird
+  base URL, group mapping. This replaces all eight hand-copied §0
+  inventory blocks. Deployed always as `homelab.toml` in the same
+  directory as the binary (`libexec`), placed once by a human shell
+  script, re-read on every invocation; no `schema_version` or migration
+  (breaking change = `uninstall --all` then `install --env … --restore`).
+  Schema and validation: `docs/CONFIG_AND_SECRETS.md` §1.
+- **`--env <path>` on `homelab install`** (decided): the explicit,
+  idempotent installer input. Behaviour: `--env` given → preflight
+  validation (mode ≤ 0600, missing required key = hard fail, unknown
+  keys warned + ignored, no content hashing), split secrets
+  (runtime-generated `*Arr` keys first, then consumers such as the
+  generated `recyclarr.yml`), delete the source file only at the end of
+  a fully successful install; `--env` omitted (re-run, no `--restore`) →
+  search for the existing split secret files and stop with a hard fail
+  if any is missing. OS-mandated files (`/etc/kcpassword`, `nsmb.conf`,
+  `/usr/local/services/.nas_credentials`) are generated from the split.
+  The `svc` password is generated randomly and printed, never stored in a
+  file. Secret split detail: `docs/CONFIG_AND_SECRETS.md` §2–§3; install
+  order: `docs/INSTALL.md` §2.
 
 ### 4.4 CLI surface
 
 ```sh
-homelab install [--env PATH] [--dry-run] [--no-start]   # full system; idempotent
+homelab install [--env PATH] [--restore] [--app <name>...]
+                [--backup-root PATH] [--dry-run] [--no-start]
+                # full system; idempotent; --restore runs restore after install (§2.1)
+homelab restore [--app <name>...] [--backup-root PATH]  # NAS backups; --app omitted = all
 homelab update [--check] [--only NAME] [--dry-run]      # weekly: Servarr + Caddy + brew
 homelab backup [--dry-run]                              # config + app-settings bundle (§4.7)
 homelab diagnose [--output FILE]                        # read-only
-homelab uninstall [--keep-apps] [--yes]   # provisional: two modes decided
-                                        # (everything / specific apps + data,
-                                        # always confirm) — see docs/INSTALL.md §4
+homelab uninstall --all [--yes]            # everything local (§4 below)
+homelab uninstall --app <name> [...] [--yes]  # one app + its data; always
+                                        # confirm unless --yes — see docs/INSTALL.md §4
 homelab daemon sync | mount | bootstrap-session | pf    # hidden; launchd only
 homelab config validate
 homelab --version
@@ -475,7 +491,7 @@ live until Phase 6.
 | **1 — `daemon sync`** (lowest risk, highest testability)    | Port `sync.sh` → `render.rs` (pure) + `caddy.rs`. Keep `--peers-file` / dry-run semantics.                                                                                                                                                       | Dry-run output byte-identical to `sync.sh` dry-run on the same fixture `peers.json` (golden test). Then one live run, diff `matchers.caddy`, then switch the `de.brennbach.caddy-sync` plist. |
 | **2 — `diagnose`**                                          | Read-only collection incl. allowance symptom checks (§4.7).                                                                                                                                                                                      | Golden integration test with fake `launchctl`/`lsof`; run against the live Mac and eyeball vs. `diagnose.sh` + `install_arr.sh --status`.                                                     |
 | **3 — `update`**                                            | Servarr download/sign + Caddy xcaddy rebuild + brew upgrades, pre-update snapshots, lock.                                                                                                                                                        | `--check` matches shell `--status` on fixture APIs; one `--dry-run` + one live re-sign run; then switch the weekly plist.                                                                     |
-| **4 — `install` / `uninstall`**                             | Registry → plist generation with diff-reload, user/power/brew bootstrap, secret split (`--env`), `uninstall`.                                                                                                                                    | `install --dry-run` diff against the live Nix system reviewed line-by-line; one full install on the real Mac after a teardown loop.                                                           |
+| **4 — `install` / `uninstall`**                             | Registry → plist generation with diff-reload, user/power/brew bootstrap, secret split (`--env`), `uninstall` — contract in `docs/INSTALL.md` (§1–§4).                                                                                            | `install --dry-run` diff against the live Nix system reviewed line-by-line; one full install on the real Mac after a teardown loop.                                                           |
 | **5 — `daemon mount`, `bootstrap-session`, `pf`, `backup`** | Supervisor ticks + backup bundle.                                                                                                                                                                                                                | Each tick exercised live before its plist switches; `pf` ruleset golden-tested from canned `networksetup` output.                                                                             |
 | **6 — Remove Nix**                                          | Delete `flake.nix`, `services.nix`, `bootstrap_nix.sh`, `setup.sh`, `activate_services.sh`, `teardown.sh`, `repair_shell.sh` (history stays in git).                                                                                             | Fresh-machine test: copy `homelab` + `.env` → `homelab install --env …` → working system, no Nix anywhere.                                                                                    |
 
@@ -549,14 +565,31 @@ Q-CAD2 — access via explicit `allowed_groups`/`disallowed_groups` in
 `homelab.toml`, disallow wins, no hierarchy mechanism. Both recorded in
 `docs/CADDY_AND_ACCESS.md` §1, §3.
 
+Q-INST1 — bootstrap order fixed in outline (Xcode CLT → Homebrew as
+admin → `go`/`xcaddy` → Caddy → NetBird → `svc` → services → secrets →
+plists), implementer refines sub-steps; Q-INST2 — `uninstall --all` /
+`--app`, confirmation always (unless `--yes`), local-only, `svc` user
+and user-related state deleted, Homebrew/Xcode and NAS backups kept;
+Q-P1 — single machine only, unsigned binary, local copy + `chmod +x`,
+no signing/notarisation. All recorded in `docs/INSTALL.md`.
+
+Q-CFG1 — no `schema_version`, no migration; breaking change = copy new
+binary + TOML, `uninstall --all`, `install --env … --restore`; Q-CFG2 —
+`homelab.toml` always co-located with the binary, human shell script
+places both, re-read every run; Q-CFG3 — exactly three pre-known keys,
+missing = hard fail in preflight, unknown = warn + ignore, no content
+hashing; Q-BKP4 — `--env` re-split, or search split files and stop if
+incomplete; Q-BKP5 — standalone `homelab restore` plus `install --env
+… --restore` (install first, then restore). Recorded in
+`docs/INSTALL.md`, `docs/CONFIG_AND_SECRETS.md`, `docs/UPDATE_AND_BACKUP.md`.
+
 Still open (answers in `docs/OPEN_QUESTIONS.md`):
 
 - **D5 — Seerr and the dashboard.** Fix Seerr, keep it down, or drop it?
   Build the React dashboard, or keep Rust generating only data? (Q-D5)
-- Restore standalone vs. rollback-only (Q-BKP5); NAS backup user/folder
-  names (Q-BKP2); `uninstall` contract (Q-INST2); `homelab.toml` schema
-  version/deployed location (Q-CFG1/Q-CFG2); Gatekeeper on a second Mac
-  (Q-P1).
+- Per-service backup contents / restore paths (Q-BKP1); NAS backup
+  user/folder names (Q-BKP2); per-job env/log-path confirmation (Q-SVC1);
+  NetBird policies backup (Q-BKP3).
 
 ---
 

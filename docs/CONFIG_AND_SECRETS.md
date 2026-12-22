@@ -18,9 +18,12 @@
   …). `homelab.toml` + the Rust binary must be sufficient to reproduce the
   whole system; nothing load-bearing may live only in a script or doc.
 - **Schema created once, extended for the future.** Required vs. optional
-  parameters per service; new services add entries, not new files. A version
-  field / migration policy is still to be defined when the schema is written
-  (`OPEN_QUESTIONS.md` Q-CFG1).
+  parameters per service; new services add entries, not new files. **No
+  `schema_version` and no migration** (Q-CFG1, single machine only): an
+  invalid TOML is a hard fail. Additive changes are picked up by a normal
+  `install`; a breaking schema change is: copy new binary + new
+  `homelab.toml`, `uninstall --all`, then `install --env … --restore`
+  (`INSTALL.md` §1, §2.1).
 - **Pre-known secrets are referenced by name, never by value.** If a service
   needs a secret that is known before install, the TOML entry registers the
   key name to look up inside the `.env` file. Runtime-generated secrets
@@ -39,9 +42,13 @@
   only supplies behaviour (install/update/probe implementations) keyed by
   service kind. There is therefore no second copy of ports/schedules to
   diverge from.
-- Deployed location, who writes the deployed copy, and whether ticks re-read
-  it every run: to be fixed when the schema lands (`OPEN_QUESTIONS.md` Q-CFG2).
-  Phase 0 acceptance needs a manual cross-check checklist against
+- **Deployed location (Q-CFG2):** `homelab.toml` is always named exactly
+  `homelab.toml` and always lives in the **same directory as the binary**
+  (the `libexec` location, root:wheel). GitHub is the source of truth; the
+  human places both files there once with a one-off shell script, and again
+  only when the binary changes. Rust never writes or moves the deployed
+  copy. Every invocation re-reads it; no tick trusts the plist environment
+  for it. Phase 0 acceptance needs a manual cross-check checklist against
   `services.nix`/`sync.sh` §0 values (no Nix parser).
 
 ## 2. `.env` — install-time only
@@ -62,12 +69,21 @@
   install succeeds; a failed install leaves the file in place so it can be
   re-run. The master copy lives in the password manager, which is outside
   Rust scope (`UPDATE_AND_BACKUP.md` §1).
-- Mode ≤ 0600 enforced on read. Missing/extra key behaviour is defined when
-  the `.env` schema is written (`OPEN_QUESTIONS.md` Q-CFG3).
+- Mode ≤ 0600 enforced on read. **Preflight validation (Q-CFG3):** a
+  missing required key is a hard fail in preflight, listing key _names_
+  only, never values; unknown keys are warned about and ignored (agent
+  default). Neither the `.env` nor the TOML is content-hashed against the
+  binary — hashing was proposed and rejected. Exactly three pre-known keys
+  exist for now (NAS, IONOS, NetBird API token — §3); new keys are added
+  with code changes. On a re-run without `--restore` and without `--env`,
+  install searches for the existing split secret files and verifies that
+  **all** expected ones are present; if any is missing it stops with a
+  hard fail before any mutation (Q-BKP4 — `INSTALL.md` §1).
 
 ## 3. Known pre-known keys, and runtime-generated secrets
 
-Pre-known (present in `.env` at install):
+Pre-known (present in `.env` at install) — exactly these three for now;
+new keys are added with code changes (Q-CFG3):
 
 - NAS user (credentials for the SMB share)
 - IONOS API key (Caddy DNS-01)
