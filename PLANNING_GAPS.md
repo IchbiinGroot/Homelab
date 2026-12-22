@@ -1,10 +1,17 @@
 # Homelab — Pre-Phase Planning Gaps
 
-> **Status:** 2026-12-21. This file lists what is still _unplanned_ before the
-> phases in `HOMELAB.md` §5 can be implemented one by one. It is not a
-> replacement for `HOMELAB.md` (decisions) and not a design for any single
-> phase. When an item below is decided, record the decision in `HOMELAB.md`
-> and tick it off here — do not let the two drift.
+> **Status:** 2026-12-22 (second pass, Caddy decisions closed). Q-CAD1
+> and Q-CAD2 are decided and recorded in `docs/CADDY_AND_ACCESS.md`;
+> §2 below is a pointer only. Decided areas have been **moved out
+> of this file** into dedicated specs under `docs/` — read those instead of
+> this file for decided material: `docs/PROJECT_STRUCTURE.md`,
+> `docs/CONFIG_AND_SECRETS.md`, `docs/SERVICE_REGISTRY.md`,
+> `docs/CADDY_AND_ACCESS.md`, `docs/INSTALL.md`,
+> `docs/UPDATE_AND_BACKUP.md`. Unanswered decisions live in
+> `docs/OPEN_QUESTIONS.md` (fill in your answer there). What remains below
+> is genuinely unplanned, deferred, or awaiting an answer. Do not let the
+> three drift: answer in `OPEN_QUESTIONS.md`, record in the `docs/` spec,
+> tick off here.
 >
 > **Rule of thumb used throughout:** _must decide before Phase 0_ = blocks
 > writing any Rust. _Must design before Phase N_ = can be coded in earlier
@@ -12,12 +19,12 @@
 
 ## 0. Verified baseline (2026-12-21)
 
-| Exists                                                                                                           | Missing entirely                                                                                                                                                                                                                                              |
-| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HOMELAB.md` (decisions + phase outline), live shell/Nix system                                                  | `Cargo.toml` / any Rust code, `rust-toolchain.toml`, `homelab.toml`                                                                                                                                                                                           |
-| `sync.sh`, `install_arr.sh`, `services.nix`, `Caddyfile`                                                         | `services.json` (required by sync, absent — §2 below). There is **no `settings.json` anywhere** — that name does not occur in any script; the missing file is `services.json`. Sonarr/Radarr "settings" are app-internal files on the target, not repo files. |
-| `Homelab_Sicherheitsanalyse.md`, NetBird plan                                                                    | `STATUS.md`, README, CI config, `tests/` / fixtures                                                                                                                                                                                                           |
-| `.gitignore` containing only `.env`; local `.env` has only `IONOS_API_KEY` (key name verified, value never read) | Rust toolchain installed (`cargo`/`rustc` absent)                                                                                                                                                                                                             |
+| Exists                                                                                                           | Missing entirely                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HOMELAB.md` (decisions + phase outline), live shell/Nix system                                                  | `Cargo.toml` / any Rust code, `rust-toolchain.toml`, `homelab.toml`                                                                                                                                                                                                                                      |
+| `sync.sh`, `install_arr.sh`, `services.nix`, `Caddyfile`                                                         | `services.json` (required by sync, absent — generation decided in `docs/CADDY_AND_ACCESS.md` §2). There is **no `settings.json` anywhere** — that name does not occur in any script; the missing file is `services.json`. Sonarr/Radarr "settings" are app-internal files on the target, not repo files. |
+| `Homelab_Sicherheitsanalyse.md`, NetBird plan                                                                    | `STATUS.md`, README, CI config, `tests/` / fixtures                                                                                                                                                                                                                                                      |
+| `.gitignore` containing only `.env`; local `.env` has only `IONOS_API_KEY` (key name verified, value never read) | Rust toolchain installed (`cargo`/`rustc` absent)                                                                                                                                                                                                                                                        |
 
 Everything in §1–§7 below is therefore planning work, not code review.
 
@@ -30,34 +37,25 @@ shape every later phase if left implicit:
 
 ### 1.1 Skeleton decisions (before Phase 0)
 
-- [ ] **Layout:** `HOMELAB.md` §4.2 already sketches a single-crate
-      `homelab/` subdirectory (`homelab/Cargo.toml`, `src/`, `tests/fixtures/`).
-      Confirm that vs. repo-root crate. Affects `cargo build` output, fixture
-      paths, and how the binary is copied to a second machine.
-- [ ] **Edition / toolchain pin:** Rust edition + `rust-toolchain.toml` (MSRV),
-      `Cargo.lock` committed, `rustfmt`/`clippy` config, `LICENSE` (optional).
-- [ ] **Crate set (agent decision, before Phase 0 — record in `HOMELAB.md`):**
-      `clap`, `serde` + `serde_json` with `preserve_order` (mandatory, §2.1),
-      `toml`, `plist`, `thiserror`/`anyhow`. HTTP client for `GET /peers`:
-      prefer a blocking client (`ureq`) over pulling in an async runtime for
-      one 20 s-timeout request — decide once, do not mix.
-- [ ] **`.gitignore` expansion:** `target/`, local `.env`, generated
-      `dry-run/`, split secret files (defensive — they must never live in the
-      repo), editor dirs. Also untrack the committed plaintext-key
-      `recyclarr.yml` (generated by install from then on) — rotation is
-      deferred (§2.3 of `HOMELAB.md`), but the file must stop being the
-      distribution channel. Rewriting git history to purge the old keys is a
-      separate decision; do not do it silently.
-- [ ] **Build & distribution:** `aarch64-apple-darwin` only, or Intel too?
-      macOS floor (27 verified locally; the 30 s `bootstrap-session` tick
-      exists because macOS 26 does not load agents at login — is 26 the
-      floor?) `--release` profile, unsigned binary in root:wheel `libexec` —
-      how does Gatekeeper treat a binary copied to a second machine? Version
-      from `Cargo.toml` (`homelab --version`) and how an upgrade atomically
-      replaces the running binary without breaking in-flight ticks.
-- [ ] **CI (decide now, even if minimal):** pure tests on Linux +
-      `cargo test` on a macOS runner? `fmt`/`clippy` gates? Without this,
-      "testable" (§1 goal c) stays a promise.
+- [x] **Layout:** **repo-root crate** (decided 2026-12-22, see
+      `docs/PROJECT_STRUCTURE.md` §1). Shell files move to `sh/`, deleted
+      later; endgame is no Nix and no shell files.
+- [x] **Edition / toolchain pin:** **latest Rust edition/toolchain**
+      (decided 2026-12-22, `docs/PROJECT_STRUCTURE.md` §2). `Cargo.lock`
+      committed; `rustfmt`/`clippy` config agent decision.
+- [x] **Crate set (agent decision, before Phase 0):** decided 2026-12-22 and
+      recorded in `docs/PROJECT_STRUCTURE.md` §3 — `clap`, `serde` +
+      `serde_json` with `preserve_order`, `toml`, `plist`,
+      `thiserror`/`anyhow`, blocking `ureq` (no async runtime).
+- [x] **`.gitignore` expansion:** decided to update incrementally as the
+      tree grows (`docs/PROJECT_STRUCTURE.md` §1). `recyclarr.yml` retires
+      (generated by install); history purge remains a separate decision.
+- [x] **Build & distribution:** **aarch64 only, macOS 27 floor, mac-only**
+      (decided 2026-12-22, `docs/PROJECT_STRUCTURE.md` §4). Still open:
+      Gatekeeper on a second Mac (`OPEN_QUESTIONS.md` Q-P1) and atomic
+      binary replacement (Phase 4).
+- [x] **CI:** **no CI — mac-only, local testing** (decided 2026-12-22,
+      `docs/PROJECT_STRUCTURE.md` §5).
 
 ### 1.2 Shared infrastructure — must be designed once, used everywhere
 
@@ -73,66 +71,66 @@ These are the interlocks; designing each module ad hoc will duplicate them:
 | Shared state files & locks: `homelab-update.lock`, `nas.mounted`, `arr_versions`, `matchers.prev` — who creates/deletes, ownership, staleness rules | `util.rs` + owning module  | `mount`, `update`, `daemon sync`                  |
 | Health probes (port owner via `lsof`, HTTP, sentinel)                                                                                               | `probe.rs`                 | `diagnose`, `registry` health, `mount` gate       |
 
-**Interlock order (the dependency chain everything else hangs on):**
-`homelab.toml` + `services.json` (hand-maintained inputs) → registry
-validation (`config validate`) → `install` generates plists from the registry
-and splits secrets → ticks / `update` / `diagnose` / `backup` consume only the
-registry, the deployed config, and the split secret files — never the source
-`.env`. If a later phase needs a fact, it must come from one of those three
-places, not from a new hand-copied constant.
+**Interlock order (decided 2026-12-22, `docs/PROJECT_STRUCTURE.md` §6):**
+`homelab.toml` → registry validation (`config validate`) → `install`
+generates plists from the registry and splits secrets → ticks / `update` /
+`diagnose` / `backup` consume only the registry, the deployed config, and
+the split secret files — never the source `.env`. `services.json` is
+_generated from_ `homelab.toml`, not a hand-maintained input
+(`docs/CADDY_AND_ACCESS.md` §2). The shared-infrastructure table above is
+accepted as agent-owned design (`docs/PROJECT_STRUCTURE.md` §6).
 
 ### 1.3 The service registry — the piece everything hangs on
 
 `HOMELAB.md` §4.2 names `ServiceSpec` but its contract is not yet written:
 
-- [ ] Full field list: label, domain (`system` vs `gui/470`), user
-      (root/`svc`), exec + args, env (non-secret refs + secret-file refs),
-      working directory, `RunAtLoad`, `StartInterval` / calendar,
-      `KeepAlive`, mount-gated, ports, Caddy route, health probe.
-- [ ] Validation: duplicate ports/labels/hosts, mount-gated services without
-      a probe, routes pointing at unregistered services.
-- [ ] Where it lives: code only, or partially in `homelab.toml`? (Affects how
-      a new service is added — code change + test, or config change?) **And the
-      precedence rule if both carry a fact:** e.g. ports/schedules in both
-      registry and TOML — which wins, and does `config validate` reject
-      divergence or warn? No phase may silently pick one.
-- [ ] "Add a service" checklist: registry entry, install/update strategy,
-      probe, route, backup entry (§5), diagnose coverage.
-- [ ] Which services need code beyond data: Servarr (download/sign), Caddy
-      (xcaddy build), mount tick — and what trait, if any, expresses that
-      without over-abstraction.
+- [x] **Where it lives / precedence:** decided 2026-12-22 — **one entry per
+      service in `homelab.toml`**, containing all non-secret facts
+      (`docs/CONFIG_AND_SECRETS.md` §1, `docs/SERVICE_REGISTRY.md` §1).
+      Code supplies only behaviour keyed by service kind, so there is no
+      second copy of ports/schedules to diverge from. Full required/optional
+      field list and validation rules (duplicate ports/labels/hosts,
+      mount-gated without probe, dangling routes) are written with the
+      schema; "add a service" checklist is in `SERVICE_REGISTRY.md` §1.
+- [x] **Which services need code beyond data:** Servarr (download/sign),
+      Caddy (xcaddy build), mount tick — behaviour keyed by kind, no
+      over-abstraction (`SERVICE_REGISTRY.md` §2). Rust installs services;
+      launchd runs the native binaries directly — Rust never "runs" the
+      *Arr apps. Each service gets its own folder under
+      `/usr/local/services/<name>/` for logs and optional secret file
+      (`SERVICE_REGISTRY.md` §3).
 
 ### 1.4 `homelab.toml` schema
 
-- [ ] Sections, required vs. optional fields, defaults, and a **committed
-      example** derived from `HOMELAB.md` §3.
-- [ ] `config validate` cross-checks: TOML ports vs. registry ports, TOML
-      groups vs. `services.json` groups, TOML hosts vs. `Caddyfile` routes.
-      (Today these live in eight hand-copied §0 blocks — the cross-check is
-      the point.)
+- [x] **Shape decided 2026-12-22** (`docs/CONFIG_AND_SECRETS.md` §1): one
+      entry per service, all non-secret parameters incl. HTTP endpoints;
+      schema created once and extended for the future; TOML is the single
+      source of truth (replaces the eight hand-copied §0 blocks).
+      `config validate` cross-checks TOML vs. generated artefacts (ports,
+      groups vs. generated `services.json`, routes). Concrete sections,
+      required/optional fields, defaults, and committed example still to
+      write with the schema.
+- [x] **Brew versions:** **no pinning / no expected-version drift check** —
+      expect the newest stable brew versions at install/update time
+      (`CONFIG_AND_SECRETS.md` §1).
 - [ ] Version field / migration policy if the schema changes.
-- [ ] Deployed location on the target (repo copy vs. installed copy under
-      `/usr/local/services/` or `libexec`), who writes it, and whether ticks
-      re-read it on every run or trust the plist's environment.
-- [ ] Expected brew versions (per `HOMELAB.md` §4.3): where recorded, and is
-      drift a warning, a failure, or just reported by `diagnose`?
-- [ ] `config validate` against the current Nix system cannot parse
-      `services.nix` reliably. Phase 0 acceptance needs a **manual
-      cross-check checklist** (extract the §0 values from `services.nix` /
-      `sync.sh` once into a committed fixture and diff by eye), not a Nix
-      parser. Record that checklist before Phase 0 starts.
+      → `OPEN_QUESTIONS.md` Q-CFG1.
+- [ ] Deployed location on the target, who writes it, ticks re-read vs.
+      plist environment. → `OPEN_QUESTIONS.md` Q-CFG2.
+- [ ] `config validate` vs. current Nix system: manual cross-check checklist
+      (committed fixture from `services.nix`/`sync.sh` §0 values) before
+      Phase 0 — still to write, no Nix parser.
 
 ### 1.5 `.env` schema and secret split
 
-- [ ] Exact keys, which are required when (first install vs. re-run without
-      `--env`), behaviour on missing/extra keys, mode ≤ 0600 enforcement.
-      Candidate keys, derived from the live scripts (not invented):
-      `IONOS_API_KEY` (today's only key), NetBird API token (prompted today in
-      `activate_services.sh` — does it enter `.env`, or stay an interactive
-      install prompt?), NAS password (`setup.sh` prompts interactively today),
-      Sonarr/Radarr API keys (today: committed plaintext in `recyclarr.yml`).
-      `svc`'s password is **not** a key: generated randomly at install, never
-      stored in `.env` (`HOMELAB.md` §4.3).
+- [x] **Pre-known keys decided 2026-12-22** (`docs/CONFIG_AND_SECRETS.md`
+      §2–§3): NAS user, IONOS API, NetBird API token — read only on
+      `install` via `--env`, fixed install order, `--env` file deleted at
+      the end of the entire successful install. `svc` password and `*Arr`
+      API keys (e.g. Recyclarr's) are **generated at runtime** during
+      install and passed to the consuming services — not `.env` keys.
+      Exact key list, missing/extra behaviour, mode ≤ 0600 enforcement:
+      `OPEN_QUESTIONS.md` Q-CFG3.
 - [ ] Split mapping table per secret → destination, owner, mode, atomic
       write, what happens if the destination already exists with different
       content, and the deletion of the working copy only _after_ a
@@ -146,18 +144,20 @@ places, not from a new hand-copied constant.
       | `svc` password (random, not in `.env`) | `/etc/kcpassword` (XOR) | root:wheel / 0600 |
       | Sonarr / Radarr keys | App settings files + generated `recyclarr.yml` | `svc` / 0600 |
 
-      Open sub-decision: `HOMELAB.md` says delete "the working copy" after a
-      successful split — does `install` first copy `--env` to a temp 0600 file
-      and delete only the copy (user's source untouched), or delete the
-      source itself? Pick one explicitly; the two differ if the user points
-      `--env` at their only copy.
+      **Decided 2026-12-22:** delete the source file itself, at the end of
+      the entire install process (`CONFIG_AND_SECRETS.md` §2). The user's
+      backup of the master `.env` (password manager) is their job, not
+      Rust's.
 
 - [ ] **Arr settings file formats must be verified on the live system**
       before coding: where Sonarr/Radarr store their API key and in what
       format — do not guess, and do not overwrite user settings on every
       run. (Keys are generated inside the apps; rotation is deferred.)
-- [ ] IONOS key handling end-to-end: written once by `install`, never
-      re-read/logged by Rust, only Caddy reads it via `--envfile`.
+      → `OPEN_QUESTIONS.md` Q-ARR1.
+- [x] **IONOS key handling:** written once by `install`, never re-read/logged
+      by Rust, only Caddy reads it (`CONFIG_AND_SECRETS.md` §2). The split
+      destination/owner/mode table above remains to be finalised in Phase 4
+      (`INSTALL.md` §5).
 
 ### 1.6 Plist generation and launchd domains
 
@@ -185,78 +185,31 @@ places, not from a new hand-copied constant.
       | `de.brennbach.bazarr` | gui/470 / `svc` | `RunAtLoad=false`, mount-gated | brew `bazarr` | plist only |
       | `de.brennbach.recyclarr` | gui/470 / `svc` | `RunAtLoad` | brew `recyclarr sync` | plist only |
 
-- [ ] `plist` crate vs. hand-written XML; golden-file tests for generated
-      plists.
-- [ ] Port of the activation diff-reload algorithm (compare → bootout only
-      changed → wait for drain → retry bootstrap → report end state) and the
-      `newsyslog` generation, both as tested functions, not inline shell.
+- [x] **Plist generation decided 2026-12-22** (`docs/SERVICE_REGISTRY.md`
+      §4–§5): generated by Rust from the registry; `plist` crate is the
+      agent default, golden-file tested; activation diff-reload and
+      `newsyslog` generation ported as tested functions. Per-job env/log
+      paths still need confirmation: `OPEN_QUESTIONS.md` Q-SVC1.
 
 ---
 
-## 2. `services.json` — recreation from scratch
+## 2. `services.json` — moved to `docs/CADDY_AND_ACCESS.md`
 
-This blocks Phase 1 acceptance. The file does not exist; it must be
-recreated (or recovered from the deployed Mac at
-`/usr/local/services/caddy/services.json` if reachable — try recovery first,
-it is cheaper than guessing group names). **Naming, settled:** the file is
-`services.json` everywhere in the live code; there is no `settings.json`
-(user shorthand — do not create a second file under that name).
-
-### 2.1 Contract (from `sync.sh`, not from memory)
-
-- Top level: `.groups` must be a **non-empty object**; each group has
-  `greeting` (optional, default `"Welcome"`) and `tiles[]` of
-  `{name, url}` (optional).
-- Matcher slug: group name `ascii_downcase` with every run of non-`[a-z0-9]`
-  replaced by `_` (`Family` → `@family`). Peers are validated as a
-  **non-empty JSON array**; the NetBird token file must be mode 400/600 and
-  the API call times out after 20 s — any failure is fail-static.
-- `me/<addr>.json` per overlay address: `{name, groups (file order),
-greeting (first matching group's), tiles (merged across groups, deduped
-by `url`, first occurrence wins)}`. Peers in no listed group, or with no
-  valid address, are dropped; **zero rows total → fail-static** (touch
-  nothing). `LOCAL_ADDRS` defaults to `127.0.0.1` in the `Family` group;
-  an unknown `LOCAL_GROUPS` entry is a hard error, not a warning.
-- Deployed by `install` to `/usr/local/services/caddy/services.json`
-  (hand-maintained, never generated); the repo copy is the source. Today
-  nothing serves the generated `me/*.json` (no Caddy route) — that stays
-  true until D5 is decided.
-- Group names are **case-sensitive** and must match NetBird group names
-  exactly; matchers are slugified (`Family` → `@family`).
-- **Order matters:** `sync.sh` uses `keys_unsorted`, so the first group a
-  peer belongs to supplies the greeting, and matcher order follows file
-  order. Rust must preserve JSON object order (`serde_json` with
-  `preserve_order`) — a `BTreeMap` would silently change behaviour.
-- Peers in no listed group get no matcher and no `me/*.json`; empty groups
-  get the `192.0.2.255` placeholder.
-- `LOCAL_GROUPS` (loopback injection) must name a group present in the file.
-
-### 2.2 Content decisions (need your input)
-
-- [ ] Groups: are `Family` and `Friends` real? Is `Endpoints` (NAS hosts, not
-      clients) in `services.json` at all — or deliberately excluded so no
-      matcher is generated for it? (The zero-trust plan's example included
-      only Family/Friends.)
-- [ ] Tiles per group: **only `videothek.brennbach.de` and
-      `passwords.brennbach.de` exist in the Caddyfile today.** The plan's
-      example referenced `nas.…` / `media.…` hostnames that do not exist —
-      do not invent tiles for routes that don't exist. Does Friends get
-      media only? Does anyone get Seerr / `*Arr` tiles (no public routes)?
-- [ ] Greeting wording per group; dashboard URL (there is no dashboard yet
-      — D5).
-- [ ] Location in the repo, permissions, and how `install` deploys it
-      (hand-maintained, never generated).
-
-### 2.3 Acceptance
-
-- [ ] A sanitised fixture `peers.json` (recorded from the real NetBird API,
-      IPs anonymised) committed for golden tests.
-- [ ] Old `sync.sh` dry-run and new `daemon sync` dry-run produce
-      byte-identical `matchers.caddy` and `me/*.json` from the same inputs.
+Decided and recorded there: generation from `homelab.toml` from scratch
+(§2), explicit `allowed_groups`/`disallowed_groups` with no hierarchy
+mechanism (§3), and the full `daemon sync` contract — fetch, matchers,
+`me/*.json`, loopback injection, fail-static, change-gated apply, and
+Phase 1 acceptance (§5). Nothing Caddy-specific remains in this file.
 
 ---
 
-## 3. Status vs. diagnose — boundary first, `STATUS.md` second
+## 3. Status vs. diagnose — **deferred by decision (2026-12-22)**
+
+> **Accepted/deferred:** `status` and `diagnose` are the same thing for now.
+> No separate `status` command; `diagnose` is the health check. `STATUS.md`
+> gets its own file and its own discussion later. The boundary work below
+> is therefore **parked**, not pending Phase 2. Nothing in the `docs/`
+> specs depends on a separate status implementation.
 
 `STATUS.md` is deferred, but the _boundary_ cannot wait until Phase 2, or
 `diagnose` will grow a second, incompatible status implementation:
@@ -277,10 +230,13 @@ by `url`, first occurrence wins)}`. Peers in no listed group, or with no
 
 ---
 
-## 4. Acceptance criteria and testing readiness
+## 4. Acceptance criteria and testing readiness — **accepted, to be defined before implementation (2026-12-22)**
 
-`HOMELAB.md` §5 gives one sentence of acceptance per phase. Before coding,
-each needs:
+> **Accepted:** each of these must be defined before we start implementing
+> it, and every change must have a **correct rollback** (except user
+> generation) so install can be tested twice in a row with the same result.
+> The checklists below are the agenda for that definition pass — they are
+> not yet written and stay in this file until they are.
 
 - [ ] **Unit + integration + live checklists per phase** (golden files,
       fake `caddy`/`launchctl`/`brew` stubs that record invocations, dry-run
@@ -312,50 +268,52 @@ each needs:
 > destination (`192.168.0.37:5555`) is known. The NAS will, in the future
 > ("somehow" — NAS-side work, not this project), perform backups and
 > updates of the Bitwarden/Vaultwarden instance. Rust's entire password
-> manager surface is the hand-written `passwords.brennbach.de` Caddy route
-> (rate-limit + `X-Real-IP`). `diagnose` may check TCP reachability to the
+> manager surface is the `passwords.brennbach.de` Caddy route — its
+> rate-limit, `X-Real-IP`, and access rules are in
+> `docs/CADDY_AND_ACCESS.md` §3–§4. `diagnose` may check TCP reachability to the
 > destination only — never auth, admin, or database access. Storing the
 > master `.env` in the password manager is the _user_ keeping a backup; it
 > is not Rust accessing the manager.
 
 ### 5.2 Per-service backup matrix — to be designed before Phase 3/5
 
-| Service                             | Back up                                                                  | Exclude                             | Quiesce before snapshot?                   | Restore path                                |
-| ----------------------------------- | ------------------------------------------------------------------------ | ----------------------------------- | ------------------------------------------ | ------------------------------------------- |
-| Jellyfin                            | config + data (library metadata, users)                                  | transcode cache, logs               | **Unknown — must verify** (DB consistency) | TBD                                         |
-| Sonarr / Radarr / Lidarr / Prowlarr | config + databases                                                       | caches, logs                        | **Unknown — must verify**                  | TBD                                         |
-| Bazarr, Seerr (if kept)             | config + databases                                                       | caches, logs                        | TBD                                        | TBD                                         |
-| Recyclarr                           | _Nothing_ — generated from `.env`                                        | —                                   | —                                          | Regenerate on install                       |
-| Caddy                               | `Caddyfile`, `services.json` (in git)                                    | `matchers.caddy`, `me/` (generated) | —                                          | Reinstall / re-sync                         |
-| NetBird                             | Policies/groups — **manual** in dashboard; no API backup exists in scope | —                                   | —                                          | Manual re-creation; document export cadence |
-| NAS media share                     | **Not from the Mac** — NAS RAID/snapshot is the NAS owner's job          | everything                          | —                                          | NAS-side                                    |
-| Logs                                | Rotation only (`newsyslog`)                                              | —                                   | —                                          | —                                           |
+| Service                             | Back up                                 | Exclude               | Quiesce before snapshot?                   | Restore path          |
+| ----------------------------------- | --------------------------------------- | --------------------- | ------------------------------------------ | --------------------- |
+| Jellyfin                            | config + data (library metadata, users) | transcode cache, logs | **Unknown — must verify** (DB consistency) | TBD                   |
+| Sonarr / Radarr / Lidarr / Prowlarr | config + databases                      | caches, logs          | **Unknown — must verify**                  | TBD                   |
+| Bazarr, Seerr (if kept)             | config + databases                      | caches, logs          | TBD                                        | TBD                   |
+| Recyclarr                           | _Nothing_ — generated from `.env`       | —                     | —                                          | Regenerate on install |
+
+| NetBird | Policies/groups — **manual** in dashboard; no API backup exists in scope | — | — | Manual re-creation; document export cadence |
+| NAS media share | **Not from the Mac** — NAS RAID/snapshot is the NAS owner's job | everything | — | NAS-side |
+| Logs | Rotation only (`newsyslog`) | — | — | — |
 
 ### 5.3 Mechanics still undecided
 
-- [ ] Snapshot while running or stop-first (agent bootout → snapshot →
-      restart via mount tick)? SQLite consistency for each app.
-- [ ] Archive format, manifest/checksums, ownership/modes of backups,
-      disk-space guard (threshold undecided — free space not verified).
-- [ ] Destination & retention (D9): local `/usr/local/services/backups/`
-      vs. NAS share; how many snapshots per app / bundles; what happens
-      when the NAS is unmounted at backup time (fail-static: skip, log,
-      never delete old backups). Disk-space guard: threshold is undecided
-      (the Mac's free space was **not** verified — do not hardcode a number
-      from memory).
-- [ ] Regenerable secrets are **not** backed up: `/etc/kcpassword` (random
-      `svc` password — restore = re-run `install`), `nsmb.conf` /
-      `.nas_credentials` and the split secret files (restore = re-run
-      `install --env` from the Tier-1 master `.env`). Confirm that is
-      acceptable, or the restore story has a hole.
+- [x] **Quiesce decided 2026-12-22: yes, stop first** (bootout → snapshot
+      → restart via mount tick; backup < 5 min). Explanation and decision:
+      `docs/UPDATE_AND_BACKUP.md` §3. Per-service contents/restore paths
+      still open: `OPEN_QUESTIONS.md` Q-BKP1.
+- [x] **Destination & retention (D9) decided 2026-12-22**
+      (`docs/UPDATE_AND_BACKUP.md` §3): NAS (fixed IPv4, dedicated backup
+      user + dedicated backup folder — names: `OPEN_QUESTIONS.md` Q-BKP2),
+      **keep 2 backups per service**, no disk-space threshold needed.
+      NAS unmounted → retry on next scheduled run (weekly update check is
+      the natural retry), never delete old backups. Archive format =
+      agent default (`tar` + manifest).
+- [x] **Secrets are never backed up** (accepted 2026-12-22): restore =
+      re-run `install --env` from the master `.env`. `docs/UPDATE_AND_BACKUP.md` §3.
+
+- [x] **Schedule decided 2026-12-22:** check → if update available →
+      backup → update. Backup is therefore at most weekly, in practice
+      less often (no standalone weekly backup needed for this purpose).
+      `docs/UPDATE_AND_BACKUP.md` §2.
 - [ ] Restore: rollback-only inside `update`, or a standalone
-      `homelab restore`? Test-restore procedure on a spare state.
-- [ ] `homelab backup` schedule (weekly?) vs. pre-update snapshots only.
-- [ ] **Allowances after update:** Jellyfin FDA symptom checks (§4.7 of
-      `HOMELAB.md`) — what exactly `diagnose` inspects (running process,
-      cache writability, NAS probe visible, permission errors in log) and
-      what it prints when the grant is missing. All other services: ownership
-      and mode checks as `svc`, no TCC involved.
+      `homelab restore`? → `OPEN_QUESTIONS.md` Q-BKP5.
+- [x] **Allowances after update:** Jellyfin FDA symptom checks are as in
+      `HOMELAB.md` §4.7 and recorded in `docs/UPDATE_AND_BACKUP.md` §4;
+      other services: ownership/mode checks as `svc`. (Surfaced by
+      `diagnose` — §3 is deferred, so this lands with it.)
 
 ---
 
@@ -369,66 +327,78 @@ Port, don't re-derive — but the port spec is not yet written:
       (`arr_versions`), lock semantics.
 - [ ] Re-sign-on-self-update: how `update` detects an app updated itself
       in place (signature check) and re-signs without a download.
-- [ ] Brew upgrades as the admin user (`SUDO_USER`), never root: Jellyfin
-      cask, Bazarr, Recyclarr; what happens if brew upgrade fails mid-run.
-- [ ] Caddy rebuild trigger (D10) + validate → reload-only-on-change →
-      rollback on failure; `--rebuild-caddy` force flag.
-- [ ] Install vs. update sharing: first install must reuse the same
-      download/sign code as weekly update, not a second implementation.
-- [ ] Unattended failure visibility: log-only, or does `diagnose` surface
-      the last update result? (No monitoring exists — decide explicitly.)
-- [ ] NetBird: explicitly excluded (admin-console force-update).
+- [x] Brew upgrades as the admin user (`SUDO_USER`), never root: Jellyfin
+      cask, Bazarr, Recyclarr (`docs/UPDATE_AND_BACKUP.md` §2). Still open:
+      what happens if a brew upgrade fails mid-run.
+- [x] **Caddy rebuild trigger (D10) decided 2026-12-22:** rebuild when a
+      new stable base version / required module is released; validate →
+      reload only on change → rollback on failure; `--rebuild-caddy`
+      forces one (`docs/UPDATE_AND_BACKUP.md` §2).
+- [x] **Install vs. update: same codepath** (decided 2026-12-22); update
+      first checks whether an update is needed, then backs up, then updates.
+- [x] **Auto-updates disabled for all apps** (decided 2026-12-22): the
+      weekly `homelab update` check is the only eligible updater.
+      `docs/UPDATE_AND_BACKUP.md` §2.
+- [x] **Unattended failure visibility:** log-only for now, surfaced by
+      `diagnose` when it lands (no monitoring exists).
+- [x] **NetBird excluded** from `homelab update` (admin-console
+      force-update). **D11 decided 2026-12-22:** the brew `netbird`
+      formula does not work (key sign-in) — install **downloads the
+      NetBird app** instead (`docs/UPDATE_AND_BACKUP.md` §2).
 
 ---
 
 ## 7. Fresh-machine install readiness (before Phase 4)
 
-- [ ] Prerequisites checklist: Xcode CLT, internet, admin user, FileVault
-      off (hard stop, as today), brew bootstrap as admin, Go/xcaddy.
-- [ ] Bootstrap order on a fresh Mac (chicken-and-egg): `homelab install`
-      itself must install Homebrew **as the admin user, never via `sudo`**
-      before any brew formula exists, then `go`/`xcaddy`, then build Caddy,
-      then create `svc`, then generate plists. The user copies only the
-      binary + `.env` (goal b) — `install` must not assume `cargo` or Nix.
-      Decide the exact ordering and where a halfway-failed bootstrap leaves
-      the machine (see next bullet).
-- [ ] NetBird login is interactive (one-off setup key) — `install` cannot
-      be fully unattended. Decide: `install --no-start` + a manual login
-      step, or install prompts for the key? Where is the key entered and
-      how is it never stored?
-- [ ] FDA prompt UX: when, how the user grants it, how install verifies
-      (symptoms, §5.3) before declaring success.
-- [ ] Halfway-failure recovery: re-run idempotency checks (what does
-      install verify before skipping each step?) — a failed install must
-      leave a re-runnable state, not a half-system.
-- [ ] `uninstall` scope: `--keep-apps` means what exactly? Are the `svc`
-      user, `/etc/kcpassword`, data directories, and plists removed? (Today
-      `teardown.sh` has three modes; the Rust replacement needs one clear
-      contract.)
+- [x] **Fresh-machine contract decided 2026-12-22** (`docs/INSTALL.md`):
+      after a wipe only `homelab install --env path/to/env` is run;
+      install itself installs Xcode CLT, Homebrew (as admin, never `sudo`),
+      Go/xcaddy, Caddy, and all services. No Nix, no `cargo` on the target.
+      FileVault is manual (human), install prints all remaining manual
+      steps at the end.
+- [x] **NetBird key:** install prompts interactively in the terminal; the
+      key is never stored (`INSTALL.md` §3). The generated `svc` password
+      is **printed** (no plaintext file).
+- [x] **Halfway-failure recovery:** fixed order, verify-before-skip,
+      re-runnable state; rollback for all changes except user generation
+      (`INSTALL.md` §2).
+- [ ] Bootstrap order exact detail / halfway-failure end state →
+      `OPEN_QUESTIONS.md` Q-INST1.
+- [ ] FDA prompt UX: when, how verified before declaring success.
+- [ ] `uninstall` contract: two modes decided (everything / specific apps + data, always confirm) — exact flags and what "everything"
+      includes still open → `OPEN_QUESTIONS.md` Q-INST2. (The third old
+      `teardown.sh` mode, `--keep-nix`, is gone with Nix.)
 
 ---
 
 ## 8. Decisions register
 
-### 8.1 Need your call (block the phase noted)
+### 8.1 Decisions — status after 2026-12-22 pass
 
-| #   | Decision                                                                              | Blocks                                  |
-| --- | ------------------------------------------------------------------------------------- | --------------------------------------- |
-| D2  | `services.json`: recover vs. recreate; groups, tiles, greetings (§2.2)                | Phase 1 acceptance                      |
-| D5  | Seerr: fix / keep down / drop; dashboard: build or data-only                          | Phase 4 (install scope)                 |
-| D9  | Backup destination & retention (§5.3)                                                 | Phase 3 (snapshots), Phase 5 (`backup`) |
-| D10 | Caddy rebuild trigger in `update`                                                     | Phase 3                                 |
-| D11 | NetBird: brew `netbird` formula headless OK?                                          | Phase 0                                 |
-| N1  | Crate layout: repo root vs. `homelab/` subdir; workspace?                             | Phase 0                                 |
-| N2  | CI: macOS runner + Linux pure tests, or local-only?                                   | Phase 0                                 |
-| N3  | Diagnose vs. status boundary (§3)                                                     | Phase 2                                 |
-| N4  | Restore: rollback-only vs. standalone `homelab restore`                               | Phase 3                                 |
-| N5  | Intel Macs supported, or `aarch64` only?                                              | Phase 0 (build)                         |
-| N6  | NetBird policies backup: manual export cadence / location                             | Phase 4 (documentation)                 |
-| N7  | Registry (code) vs. `homelab.toml` (config) precedence for ports / schedules / labels | Phase 0 (`config validate`)             |
-| N8  | `--env` deletion: delete only a temp working copy, or the source file itself?         | Phase 0 (`secrets`)                     |
-| N9  | macOS floor (26 vs. 27) + how a copied binary passes Gatekeeper on a second Mac       | Phase 0 / 4                             |
-| N10 | NetBird API token in `.env`, or interactive install prompt (as today)?                | Phase 0 / 4                             |
+Decided items are recorded in the `docs/` spec named; open items are in
+`docs/OPEN_QUESTIONS.md` under the question ID given. (N3 and §4 were
+accepted/deferred — see §3/§4 above.)
+
+| #   | Decision                                                                                                          | Status / where                                                                                                                            |
+| --- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| D2  | `services.json`: recover vs. recreate; groups, tiles, greetings                                                   | **Decided:** recreate from scratch, generated from TOML; greetings/tiles out of scope — `docs/CADDY_AND_ACCESS.md` §2                     |
+| D5  | Seerr: fix / keep down / drop; dashboard: build or data-only                                                      | **Open (deferred):** `OPEN_QUESTIONS.md` Q-D5                                                                                             |
+| D9  | Backup destination & retention                                                                                    | **Decided:** NAS, dedicated user/folder, keep 2 — `docs/UPDATE_AND_BACKUP.md` §3 (names: Q-BKP2)                                          |
+| D10 | Caddy rebuild trigger in `update`                                                                                 | **Decided:** on new stable base/modules — `docs/UPDATE_AND_BACKUP.md` §2                                                                  |
+| D11 | NetBird: brew `netbird` formula headless OK?                                                                      | **Decided: no** — download the app (key sign-in) — `docs/UPDATE_AND_BACKUP.md` §2                                                         |
+| N1  | Crate layout                                                                                                      | **Decided:** repo root, single crate — `docs/PROJECT_STRUCTURE.md` §1                                                                     |
+| N2  | CI                                                                                                                | **Decided:** none, mac-only local testing — `docs/PROJECT_STRUCTURE.md` §5                                                                |
+| N3  | Diagnose vs. status boundary                                                                                      | **Decided/deferred:** same thing for now; own discussion later — §3                                                                       |
+| N4  | Restore: rollback-only vs. standalone `homelab restore`                                                           | **Open:** `OPEN_QUESTIONS.md` Q-BKP5                                                                                                      |
+| N5  | Intel Macs supported, or `aarch64` only?                                                                          | **Decided:** aarch64 only, macOS 27 floor — `docs/PROJECT_STRUCTURE.md` §4                                                                |
+| N6  | NetBird policies backup: manual export cadence / location                                                         | **Open:** `OPEN_QUESTIONS.md` Q-BKP3                                                                                                      |
+| N7  | Registry (code) vs. `homelab.toml` precedence                                                                     | **Decided:** TOML is the single service definition — `docs/SERVICE_REGISTRY.md` §1                                                        |
+| N8  | `--env` deletion: temp working copy, or the source file itself?                                                   | **Decided:** delete the source, at end of successful install — `docs/CONFIG_AND_SECRETS.md` §2                                            |
+| N9  | macOS floor (26 vs. 27) + Gatekeeper on a second Mac                                                              | **Decided:** 27 floor. Gatekeeper **open:** `OPEN_QUESTIONS.md` Q-P1                                                                      |
+| N10 | NetBird API token in `.env`, or interactive install prompt?                                                       | **Decided:** in `.env`; the _setup key_ (login) is the interactive prompt — `docs/CONFIG_AND_SECRETS.md` §3, `docs/INSTALL.md` §3         |
+| —   | Who queries NetBird (daemon sync vs. Caddy itself)                                                                | **Decided:** Rust `daemon sync` (300 s); Caddy never does — `docs/CADDY_AND_ACCESS.md` §1                                                 |
+| —   | Initial access matrix (Admin/Family/Friends; `passwords`)                                                         | **Decided:** explicit `allowed_groups`/`disallowed_groups` in TOML, disallow wins, no hierarchy mechanism — `docs/CADDY_AND_ACCESS.md` §3 |
+| —   | `uninstall` contract; backup user/folder names; `*Arr` settings formats; `homelab.toml` version/deployed location | **Open:** Q-INST2, Q-BKP1/Q-BKP2, Q-ARR1, Q-CFG1/Q-CFG2                                                                                   |
 
 ### 8.2 Agent may decide with defaults (override freely)
 
@@ -443,24 +413,33 @@ meeting.
 
 ## 9. Sequenced checklist
 
-**Before Phase 0:** rustup installed · N1/N2/N5/N7/N8/N9/N10 decided ·
-crate set chosen (§1.1) · `homelab.toml` example drafted · `services.json`
-recovered or content decided (D2) · NetBird formula verified (D11) ·
-`config validate` vs. Nix cross-check checklist written (§1.4).
+**Before Phase 0:** rustup installed · N1/N2/N5/N7/N8/N10 decided ✓ ·
+crate set chosen (§1.1) ✓ · `homelab.toml` example drafted ·
+`services.json` content decided (D2) ✓ (generated from TOML) · NetBird
+formula: **no — download app** (D11) ✓ · `config validate` vs. Nix
+cross-check checklist written (§1.4). Still needed: Q-CFG1/Q-CFG2/Q-CFG3
+(schema), Q-P1 (Gatekeeper).
 
-**Before Phase 1:** `services.json` final · fixture `peers.json` committed ·
-JSON order preservation (`preserve_order`) · fake-`caddy` harness.
+**Before Phase 1:** `services.json` generator from TOML final (content
+decided ✓) · fixture `peers.json` committed · JSON order preservation
+(`preserve_order`) ✓ (crate set) · fake-`caddy` harness · Q-CAD1/Q-CAD2
+decided ✓ (`docs/CADDY_AND_ACCESS.md` §1, §3).
 
-**Before Phase 2:** diagnose/status boundary (N3) · allowance checks
-designed (§5.3).
+**Before Phase 2:** diagnose/status boundary — **deferred by decision**
+(N3); allowance symptom checks are specified in
+`docs/UPDATE_AND_BACKUP.md` §4 and land with `diagnose`.
 
-**Before Phase 3:** update port spec (§6) · Caddy trigger (D10) · snapshot
-mechanics + restore decision (N4) · backup destination (D9).
+**Before Phase 3:** update port spec (§6) · Caddy trigger (D10) ✓ ·
+snapshot mechanics (quiesce ✓, destination/retention ✓) + restore
+decision (N4 → Q-BKP5) · per-service backup matrix (Q-BKP1) · NAS backup
+user/folder names (Q-BKP2).
 
-**Before Phase 4:** per-job launchd table (§1.6) · `.env` split table
-(§1.5) · fresh-machine checklist (§7) · Seerr/dashboard scope (D5) ·
-README + manual-steps runbook (NetBird login, FDA grant) — `install`
-cannot do everything unattended (§7).
+**Before Phase 4:** per-job launchd table confirmed (Q-SVC1) · `.env`
+split table finalised · fresh-machine checklist (§7, contract decided ✓
+in `docs/INSTALL.md`) · Seerr/dashboard scope (D5 → Q-D5) · bootstrap
+order detail (Q-INST1) · `uninstall` contract (Q-INST2) · README +
+manual-steps runbook (NetBird key prompt, FDA grant) — `install` prints
+remaining manual steps at the end.
 
 **Before Phase 5:** `daemon mount`/`bootstrap-session`/`pf` specs ·
 `homelab backup` schedule/retention (D9).

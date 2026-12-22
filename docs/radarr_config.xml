@@ -1,0 +1,19 @@
+<Config>
+  <BindAddress>*</BindAddress>
+  <Port>7878</Port>
+  <SslPort>9898</SslPort>
+  <EnableSsl>False</EnableSsl>
+  <LaunchBrowser>True</LaunchBrowser>
+  <ApiKey>4bd797cadba1406bb29b77ec1aaffcaf</ApiKey>
+  <AuthenticationMethod>Forms</AuthenticationMethod>
+  <AuthenticationRequired>Enabled</AuthenticationRequired>
+  <Branch>master</Branch>
+  <LogLevel>debug</LogLevel>
+  <SslCertPath />
+  <SslCertPassword />
+  <UrlBase />
+  <InstanceName>Radarr</InstanceName>
+  <AnalyticsEnabled>False</AnalyticsEnabled>
+  <AllowedHosts />
+  <TrustedNetworks />
+</Config>

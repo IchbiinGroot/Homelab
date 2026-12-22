@@ -1,8 +1,15 @@
 # Homelab — Source of Truth
 
-> **Status:** Updated 2026-12-21 after design discussion. This document records
-> decisions as they are made; anything still marked **OPEN** (§8) needs your
-> call before the phase it blocks. The live system still runs on the shell/Nix
+> **Status:** Updated 2026-12-22. Caddy and access control are decided
+> (Q-CAD1/Q-CAD2) and live in `docs/CADDY_AND_ACCESS.md`, the ground truth
+> for Caddy — this document only summarises Caddy's job. Decisions made
+> in the second planning pass now live in dedicated specs under `docs/` — read those instead of this
+> document for detail: `docs/PROJECT_STRUCTURE.md`,
+> `docs/CONFIG_AND_SECRETS.md`, `docs/SERVICE_REGISTRY.md`,
+> `docs/CADDY_AND_ACCESS.md`, `docs/INSTALL.md`,
+> `docs/UPDATE_AND_BACKUP.md`. Unanswered decisions are in
+> `docs/OPEN_QUESTIONS.md`; remaining gaps in `PLANNING_GAPS.md`. This
+> document remains the overview. The live system still runs on the shell/Nix
 > setup described in §2.1 — the Rust target in §4 is not yet built. Do not
 > treat a target-state section as "already true".
 > **Read this first.** The other Markdown files are history, design background, or
@@ -28,7 +35,9 @@ irreplaceable data**. It runs, as a hidden auto-login service account:
 Access is **zero-trust by device**: NetBird group membership decides which
 device may reach which hostname. Caddy enforces it with generated matchers;
 unauthorized requests are aborted. Backends listen on loopback only, except
-Vaultwarden, which lives on the NAS and is proxied through Caddy.
+Vaultwarden, which lives on the NAS and is proxied through Caddy. Caddy's
+job, its routes, access rules, and the `daemon sync` contract are specified
+in `docs/CADDY_AND_ACCESS.md` — consult it, not this overview, for detail.
 
 **Goal of the Rust rewrite:** replace the shell scripts that currently do all of
 this with **one Rust binary (`homelab`)** — an installer, upgrader, and
@@ -62,10 +71,10 @@ missing `.env` — that is what makes install idempotent.
 | ------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | nix-darwin flake + module             | `flake.nix`, `services.nix` (906 lines)         | Declarative: service account `svc` (uid/gid 470), packages (go, xcaddy, netbird, jq), power settings, LaunchDaemons/LaunchAgents, pf-lockdown, activation script. **Backbone today; removed from the target system (§4.3).** |
 | Boot / mount supervision              | `services.nix` §1–§1b (generated shell scripts) | `session-bootstrap` (30 s) loads agents macOS 26 won't load at login; `nas-mount` (60 s) mounts the SMB share and only then starts media apps, via the `/usr/local/services/run/nas.mounted` sentinel.                       |
-| NetBird → Caddy access control        | `sync.sh` (227 lines)                           | Every 300 s: `GET https://api.netbird.io/api/peers` → generates `matchers.caddy` + per-device dashboard JSON. Fail-static (see §2.2).                                                                                        |
-| Reverse proxy + TLS                   | `Caddyfile`, built by `activate_services.sh`    | Wildcard `*.brennbach.de`, IONOS DNS-01. Routes: `videothek` → `127.0.0.1:8096` (Jellyfin); `passwords` → `192.168.0.37:5555` (Vaultwarden on NAS, rate-limited, `X-Real-IP` forwarded). Everything else: `abort`.           |
+| NetBird → Caddy access control        | `sync.sh` (227 lines)                           | Every 300 s: `GET https://api.netbird.io/api/peers` → generates `matchers.caddy` + per-device dashboard JSON. Fail-static. Contract: `docs/CADDY_AND_ACCESS.md` §5.                                                          |
+| Reverse proxy + TLS                   | `Caddyfile`, built by `activate_services.sh`    | Wildcard `*.brennbach.de`, IONOS DNS-01. Routes and access rules: `docs/CADDY_AND_ACCESS.md` §3–§4.                                                                                                                          |
 | First-install / secrets               | `setup.sh`                                      | Sets `svc` password, writes `/etc/kcpassword` (auto-login), NAS credentials (`nsmb.conf` + `/usr/local/services/.nas_credentials`), verifies Jellyfin.app.                                                                   |
-| Caddy/NetBird activation              | `activate_services.sh`                          | Builds custom Caddy (xcaddy: IONOS DNS + `rate_limit`), stores IONOS key + NetBird token (0600), deploys `services.json`, runs `sync.sh`, validates, deploys Caddyfile, `/etc/hosts` self-access, NetBird login.             |
+| Caddy/NetBird activation              | `activate_services.sh`                          | Builds custom Caddy (xcaddy: IONOS DNS + `rate_limit`), stores IONOS key + NetBird token (0600), deploys `services.json` + Caddyfile, runs `sync.sh` once, NetBird login. Details: `docs/CADDY_AND_ACCESS.md`.               |
 | \*Arr installer/updater               | `install_arr.sh` (1142 lines)                   | Weekly (Wed 04:30) LaunchDaemon: version-checks 4 Servarr APIs, downloads bundles, ad-hoc signs them. Also `--status`, `--selftest`, `--resign`.                                                                             |
 | Diagnostics / teardown / shell repair | `diagnose.sh`, `teardown.sh`, `repair_shell.sh` | `diagnose.sh` is read-only, secrets never printed. `teardown.sh`: `--keep-nix`, `--keep-app`, `--old-only`, `--yes`. `repair_shell.sh` exists only to repair nix-darwin damage — dropped in the Rust target.                 |
 | Bootstrap from bare macOS             | `bootstrap_nix.sh` (562 lines)                  | Installs Nix, copies flake into `/etc/nix-darwin`, first `darwin-rebuild switch`, then runs `setup.sh` + `activate_services.sh` itself. **Obsolete in the target: `homelab install` does all of this.**                      |
@@ -87,11 +96,13 @@ sudo ./activate_services.sh                         # Caddy + NetBird
 These were each learned from a real failure. They are requirements, not style:
 
 1. **Fail-static sync.** Any NetBird API error, empty or malformed peer list →
-   exit non-zero, touch nothing. Last-known matchers stay live.
+   exit non-zero, touch nothing. Last-known matchers stay live. (Full
+   `daemon sync` contract: `docs/CADDY_AND_ACCESS.md` §5.)
 2. **API data is untrusted text.** Only `[0-9a-fA-F:.]` characters accepted from
    peer IPs; a group with no members gets the unroutable placeholder
    `192.0.2.255` so the matcher syntax stays valid. `services.json` group names
-   are slugified (`Family` → `@family`).
+   are slugified (`Family` → `@family`) and order-preserved. (See
+   `docs/CADDY_AND_ACCESS.md` §2, §5.)
 3. **Change-gated apply.** Compare before writing; only `caddy validate` +
    `caddy reload` when matchers actually changed. Validate failure → restore
    previous file; reload failure → restore previous file too (otherwise the
@@ -148,10 +159,12 @@ port {80, 443}` (loopback and the NetBird `utun` are thereby exempt).
     split Caddy `.env` as real environment variables plus the daemon's
     `HOME`/XDG values. The IONOS key is the most sensitive secret: written
     once by install, never logged, printed, or re-read by Rust.
+    (`docs/CADDY_AND_ACCESS.md` §4–§5.)
 11. **Loopback self-access is temporary.** While `/etc/hosts` points the
     hostnames at `127.0.0.1`, `sync.sh` injects `127.0.0.1` into the
     `Family` group. It must be removable (`LOCAL_ACCESS=0`) when the Mac goes
     standalone — and it means _any_ local process passes `@family` while set.
+    (`docs/CADDY_AND_ACCESS.md` §5.)
 12. **Plists are data, not logic.** Most plists point directly at the native
     binary (`jellyfin`, `Sonarr`, `caddy run`, `netbird service run`, …) — Rust
     must never wrap native apps in a shell/Rust shim (that breaks TCC
@@ -161,10 +174,11 @@ port {80, 443}` (loopback and the NetBird `utun` are thereby exempt).
 ### 2.3 Known gaps and discrepancies (verified 2026-12-21, do not "fix" silently)
 
 - **`services.json` is missing from the repo** although `activate_services.sh`
-  and `sync.sh` require it (group → greeting/tiles). It presumably exists only
-  on the deployed Mac. **Phase 1 cannot be accepted until it is recovered or
-  recreated** (decision D2). Group names/tiles below are therefore _assumed_
-  from the NetBird plan, not verified.
+  and `sync.sh` require it. It is decided to be **recreated from scratch,
+  generated from `homelab.toml`** (D2, `docs/CADDY_AND_ACCESS.md` §2) —
+  greetings/tiles are out of scope. **Phase 1 cannot be accepted until the
+  generator exists.** Group names below are therefore _assumed_ from the
+  NetBird plan, not verified.
 - **No dashboard.** `sync.sh` generates `me/<addr>.json` files, but there is no
   Caddy site serving them, no `/api/me` rewrite, and no React build in the
   repo. The zero-trust plan's dashboard layer is design-only.
@@ -177,9 +191,9 @@ port {80, 443}` (loopback and the NetBird `utun` are thereby exempt).
 - **No backup/update safety net yet.** There is no snapshot before updates
   and no allowance check (Full Disk Access) after them. This is now a
   first-class work item, not an afterthought — §4.7.
-- **Brew package facts (verified 2026-12-21):** `netbird` (formula) and
-  `netbird-app` (GUI cask) both exist; the formula is the headless candidate
-  for `netbird service run` — confirm it works from the formula in Phase 0.
+- **Brew package facts (verified 2026-12-21, decided 2026-12-22):** the
+  brew `netbird` formula does **not** work for this setup (key sign-in) —
+  install downloads the NetBird app instead (`docs/UPDATE_AND_BACKUP.md` §2).
   `caddy` (formula) exists but is vanilla — **unusable** (needs the IONOS DNS
   and `rate_limit` modules); the installer builds Caddy via `xcaddy` + `go`
   (both brew formulas) instead.
@@ -205,27 +219,27 @@ port {80, 443}` (loopback and the NetBird `utun` are thereby exempt).
 ## 3. Inventory (non-secret values only)
 
 Single place to look. Anything not listed here is either a secret (→ `.env`,
-§4.3) or lives in the Caddyfile/NAS (→ those files).
+§4.3), a Caddy route/access rule (→ `docs/CADDY_AND_ACCESS.md`), or NAS
+configuration (→ the NAS).
 
-| Item                      | Value                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Host                      | Mac mini, `aarch64-darwin`, macOS 27 (verified locally); nix-darwin config name `Mac-mini-von-Administrator` (historical only — no Nix in target)                                                                                                                                                                                                  |
-| Admin user                | `user` (`adminUser`)                                                                                                                                                                                                                                                                                                                               |
-| Service account           | `svc`, uid/gid **470**, home `/Users/svc`, hidden, auto-login                                                                                                                                                                                                                                                                                      |
-| Data root                 | `/usr/local/services` (owned by `svc`)                                                                                                                                                                                                                                                                                                             |
-| Boot-critical executables | `/usr/local/libexec/brennbach` (root:wheel) — includes the `homelab` binary                                                                                                                                                                                                                                                                        |
-| Log dir                   | `/usr/local/services/log` (monthly rotation, 3 kept, via `newsyslog`)                                                                                                                                                                                                                                                                              |
-| NAS (SMB)                 | `192.168.0.37`, share `mediathek`, user `mediathekUser`, probe path `torrenting`                                                                                                                                                                                                                                                                   |
-| Mount point / sentinel    | `/usr/local/services/mnt/nas` · `/usr/local/services/run/nas.mounted`                                                                                                                                                                                                                                                                              |
-| Domain                    | `brennbach.de` (IONOS), wildcard `*.brennbach.de`, TLS via DNS-01                                                                                                                                                                                                                                                                                  |
-| Caddy                     | `/usr/local/services/caddy/caddy` (custom xcaddy build: IONOS DNS + `rate_limit` — **not** the brew `caddy` formula), split `.env` (0600 root), `Caddyfile`, `matchers.caddy` (generated), `netbird.token` (generated/stored), `services.json` (hand-maintained, **missing from repo**)                                                            |
-| NetBird                   | API `https://api.netbird.io/api` (`GET /peers`); daemon via brew `netbird` formula (verify Phase 0); groups **assumed**: `Family`, `Friends`, `Endpoints` — verify against `services.json` (D2). Policies: clients → Mac only TCP 443; Mac → Endpoints only proxied ports (manual, in NetBird dashboard). Updates via admin console, out of scope. |
-| Routes (Caddyfile)        | `videothek.brennbach.de` → `127.0.0.1:8096` (Jellyfin) · `passwords.brennbach.de` → `192.168.0.37:5555` (Vaultwarden, NAS) · all other `*.brennbach.de` → `abort`                                                                                                                                                                                  |
-| Jellyfin                  | `/Applications/Jellyfin.app` (Homebrew cask, not Nix), port **8096**, dirs `/usr/local/services/jellyfin/{config,data,cache,log}`. Requires manual Full Disk Access grant (§4.7).                                                                                                                                                                  |
-| \*Arr (all loopback)      | Sonarr **8989** · Radarr **7878** · Lidarr **8686** · Prowlarr **9696** · Bazarr **6767** (Homebrew) · Seerr **5055** (pnpm, down) — data under `/usr/local/services/<name>`                                                                                                                                                                       |
-| Recyclarr                 | `sync` agent (Homebrew), config dir `/usr/local/services/recyclarr`, generated `recyclarr.yml` (keys injected, 0600)                                                                                                                                                                                                                               |
-| Schedules                 | `daemon sync` 300 s · `daemon pf` 120 s · `daemon mount` 60 s · `daemon bootstrap-session` 30 s · `homelab update` Wed 04:30                                                                                                                                                                                                                       |
-| Secrets (names only)      | `IONOS_API_KEY`, NetBird API token, NAS (SMB) password, `svc` password (generated, only in `/etc/kcpassword` + `nsmb.conf`/`/usr/local/services/.nas_credentials`), Sonarr/Radarr API keys (Recyclarr)                                                                                                                                             |
+| Item                      | Value                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Host                      | Mac mini, `aarch64-darwin`, macOS 27 (verified locally); nix-darwin config name `Mac-mini-von-Administrator` (historical only — no Nix in target)                                                                                                                                                                                                                                                                                          |
+| Admin user                | `user` (`adminUser`)                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Service account           | `svc`, uid/gid **470**, home `/Users/svc`, hidden, auto-login                                                                                                                                                                                                                                                                                                                                                                              |
+| Data root                 | `/usr/local/services` (owned by `svc`)                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Boot-critical executables | `/usr/local/libexec/brennbach` (root:wheel) — includes the `homelab` binary                                                                                                                                                                                                                                                                                                                                                                |
+| Log dir                   | `/usr/local/services/log` (monthly rotation, 3 kept, via `newsyslog`)                                                                                                                                                                                                                                                                                                                                                                      |
+| NAS (SMB)                 | `192.168.0.37`, share `mediathek`, user `mediathekUser`, probe path `torrenting`                                                                                                                                                                                                                                                                                                                                                           |
+| Mount point / sentinel    | `/usr/local/services/mnt/nas` · `/usr/local/services/run/nas.mounted`                                                                                                                                                                                                                                                                                                                                                                      |
+| Domain                    | `brennbach.de` (IONOS), wildcard `*.brennbach.de`, TLS via DNS-01                                                                                                                                                                                                                                                                                                                                                                          |
+| Caddy                     | `/usr/local/services/caddy/caddy` (custom xcaddy build: IONOS DNS + `rate_limit` — **not** the brew `caddy` formula). Paths, `Caddyfile`, generated `matchers.caddy`/`services.json`/`me/`, routes and access rules: `docs/CADDY_AND_ACCESS.md` (ground truth).                                                                                                                                                                            |
+| NetBird                   | API `https://api.netbird.io/api` (`GET /peers`); daemon from the downloaded NetBird app (brew formula does not work — key sign-in); groups **planned: Admin, Family, Friends** (Admin + Family exist; dynamically loaded, never hardcoded). Policies: clients → Mac only TCP 443; Mac → Endpoints only proxied ports (manual, in NetBird dashboard). Updates via admin console, out of scope. Access rules: `docs/CADDY_AND_ACCESS.md` §3. |
+| Jellyfin                  | `/Applications/Jellyfin.app` (Homebrew cask, not Nix), port **8096**, dirs `/usr/local/services/jellyfin/{config,data,cache,log}`. Requires manual Full Disk Access grant (§4.7).                                                                                                                                                                                                                                                          |
+| \*Arr (all loopback)      | Sonarr **8989** · Radarr **7878** · Lidarr **8686** · Prowlarr **9696** · Bazarr **6767** (Homebrew) · Seerr **5055** (pnpm, down) — data under `/usr/local/services/<name>`                                                                                                                                                                                                                                                               |
+| Recyclarr                 | `sync` agent (Homebrew), config dir `/usr/local/services/recyclarr`, generated `recyclarr.yml` (keys injected, 0600)                                                                                                                                                                                                                                                                                                                       |
+| Schedules                 | `daemon sync` 300 s · `daemon pf` 120 s · `daemon mount` 60 s · `daemon bootstrap-session` 30 s · `homelab update` Wed 04:30                                                                                                                                                                                                                                                                                                               |
+| Secrets (names only)      | `IONOS_API_KEY`, NetBird API token, NAS (SMB) password, `svc` password (generated, only in `/etc/kcpassword` + `nsmb.conf`/`/usr/local/services/.nas_credentials`), Sonarr/Radarr API keys (Recyclarr)                                                                                                                                                                                                                                     |
 
 ---
 
@@ -281,8 +295,8 @@ integration tests can fake by putting stub executables (`caddy`, `launchctl`,
 `brew`…) first on `PATH`.
 
 ```
-homelab/
-  Cargo.toml            # single binary crate; Cargo.lock committed
+.                    # single binary crate at the repo root; Cargo.lock committed
+  Cargo.toml
   src/
     main.rs             # clap dispatch, exit codes, version banner
     registry.rs         # ServiceSpec + registry (§4.2 below) — source of plists
@@ -349,9 +363,11 @@ acceptable for a one-machine homelab, not a fleet.
   OS-mandated files (`/etc/kcpassword`, `nsmb.conf`,
   `/usr/local/services/.nas_credentials`) are generated from the split, as
   before. `svc`'s password is still generated randomly and never stored in
-  `.env`. Arr API keys from `.env` are written into Sonarr/Radarr's settings
-  files and into the generated `recyclarr.yml` (0600, `svc`-owned); the
-  committed `recyclarr.yml` with plaintext keys is retired.
+  `*Arr` API keys are **generated at runtime** inside the apps at install
+  time (fixed install order) and then passed to consumers — written into
+  Sonarr/Radarr's settings files and into the generated `recyclarr.yml`
+  (0600, `svc`-owned). The committed `recyclarr.yml` with plaintext keys
+  is retired. See `docs/CONFIG_AND_SECRETS.md` §3.
 
 ### 4.4 CLI surface
 
@@ -360,7 +376,9 @@ homelab install [--env PATH] [--dry-run] [--no-start]   # full system; idempoten
 homelab update [--check] [--only NAME] [--dry-run]      # weekly: Servarr + Caddy + brew
 homelab backup [--dry-run]                              # config + app-settings bundle (§4.7)
 homelab diagnose [--output FILE]                        # read-only
-homelab uninstall [--keep-apps] [--yes]
+homelab uninstall [--keep-apps] [--yes]   # provisional: two modes decided
+                                        # (everything / specific apps + data,
+                                        # always confirm) — see docs/INSTALL.md §4
 homelab daemon sync | mount | bootstrap-session | pf    # hidden; launchd only
 homelab config validate
 homelab --version
@@ -390,10 +408,11 @@ it. `homelab diagnose` (§4.4) is the interim human-facing health check.
   Seerr keep running their own binaries. Rust generates their plists and
   supervises them; it never wraps them.
 - **`Caddyfile`** — hand-written, versioned. Rust only generates
-  `matchers.caddy` and validates/reloads.
+  `matchers.caddy` and validates/reloads. All Caddy detail lives in
+  `docs/CADDY_AND_ACCESS.md` §4–§5.
 - **NetBird policies and peer/group management** — manual in the NetBird
   dashboard (one-off setup keys), including force-updates. Rust only _reads_
-  `GET /peers`.
+  `GET /peers` (via `daemon sync`, `docs/CADDY_AND_ACCESS.md` §1).
 - **NAS/DSM configuration** (Vaultwarden container, SMB share, Synology
   Photos) — untouched, as today.
 - **The dashboard frontend** (React) — deferred (D5); Rust generates the
@@ -414,12 +433,13 @@ so:
 | 3 — expendable                 | Media library, transcode caches, logs                                        | NAS itself; not backed up from the Mac.                                                     |
 
 **Pre-update snapshots.** `homelab update` snapshots each app's
-config/data directory (excluding caches) to a timestamped archive under
-`/usr/local/services/backups/<app>/` _before_ touching anything, keeps the
-last few, and only then updates. A failed update restores the snapshot,
-re-signs (Servarr), and restarts through the normal mount-tick path. The
-update lock (invariant 5) is held for the whole run; the mount/bootstrap
-ticks respect it.
+config/data directory (excluding caches) to a timestamped archive on the
+**NAS** (dedicated backup user + folder, keep **2** per service) _before_
+touching anything — stop-first (quiesce: bootout → snapshot → restart via
+mount tick), since backup takes < 5 min. A failed update restores the
+snapshot, re-signs (Servarr), and restarts through the normal mount-tick
+path. The update lock (invariant 5) is held for the whole run; the
+mount/bootstrap ticks respect it. See `docs/UPDATE_AND_BACKUP.md` §3.
 
 **Weekly update contents (decided):** all four Servarr apps (download +
 ad-hoc sign + de-quarantine, version-aware) **plus** a Caddy rebuild when
@@ -449,15 +469,15 @@ version passes its acceptance check**, and switch one plist's
 Rollback is always "point the plist back at the script". The Nix system stays
 live until Phase 6.
 
-| Phase                                                       | Deliverable                                                                                                                                                                                                                 | Acceptance                                                                                                                                                                                    |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **0 — Foundations**                                         | Cargo project, `homelab.toml` from §3, `--env` split logic, `homelab --version` / `config validate`. Install rustup (dev machine). Verify brew `netbird` formula runs `service run`; recover/recreate `services.json` (D2). | `cargo test` green; `config validate` passes against current `services.nix`.                                                                                                                  |
-| **1 — `daemon sync`** (lowest risk, highest testability)    | Port `sync.sh` → `render.rs` (pure) + `caddy.rs`. Keep `--peers-file` / dry-run semantics.                                                                                                                                  | Dry-run output byte-identical to `sync.sh` dry-run on the same fixture `peers.json` (golden test). Then one live run, diff `matchers.caddy`, then switch the `de.brennbach.caddy-sync` plist. |
-| **2 — `diagnose`**                                          | Read-only collection incl. allowance symptom checks (§4.7).                                                                                                                                                                 | Golden integration test with fake `launchctl`/`lsof`; run against the live Mac and eyeball vs. `diagnose.sh` + `install_arr.sh --status`.                                                     |
-| **3 — `update`**                                            | Servarr download/sign + Caddy xcaddy rebuild + brew upgrades, pre-update snapshots, lock.                                                                                                                                   | `--check` matches shell `--status` on fixture APIs; one `--dry-run` + one live re-sign run; then switch the weekly plist.                                                                     |
-| **4 — `install` / `uninstall`**                             | Registry → plist generation with diff-reload, user/power/brew bootstrap, secret split (`--env`), `uninstall`.                                                                                                               | `install --dry-run` diff against the live Nix system reviewed line-by-line; one full install on the real Mac after a teardown loop.                                                           |
-| **5 — `daemon mount`, `bootstrap-session`, `pf`, `backup`** | Supervisor ticks + backup bundle.                                                                                                                                                                                           | Each tick exercised live before its plist switches; `pf` ruleset golden-tested from canned `networksetup` output.                                                                             |
-| **6 — Remove Nix**                                          | Delete `flake.nix`, `services.nix`, `bootstrap_nix.sh`, `setup.sh`, `activate_services.sh`, `teardown.sh`, `repair_shell.sh` (history stays in git).                                                                        | Fresh-machine test: copy `homelab` + `.env` → `homelab install --env …` → working system, no Nix anywhere.                                                                                    |
+| Phase                                                       | Deliverable                                                                                                                                                                                                                                      | Acceptance                                                                                                                                                                                    |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **0 — Foundations**                                         | Cargo project, `homelab.toml` from §3, `--env` split logic, `homelab --version` / `config validate`. Install rustup (dev machine). Download NetBird app (brew formula does not work); generate `services.json` from `homelab.toml` (D2 decided). | `cargo test` green; `config validate` passes against current `services.nix`.                                                                                                                  |
+| **1 — `daemon sync`** (lowest risk, highest testability)    | Port `sync.sh` → `render.rs` (pure) + `caddy.rs`. Keep `--peers-file` / dry-run semantics.                                                                                                                                                       | Dry-run output byte-identical to `sync.sh` dry-run on the same fixture `peers.json` (golden test). Then one live run, diff `matchers.caddy`, then switch the `de.brennbach.caddy-sync` plist. |
+| **2 — `diagnose`**                                          | Read-only collection incl. allowance symptom checks (§4.7).                                                                                                                                                                                      | Golden integration test with fake `launchctl`/`lsof`; run against the live Mac and eyeball vs. `diagnose.sh` + `install_arr.sh --status`.                                                     |
+| **3 — `update`**                                            | Servarr download/sign + Caddy xcaddy rebuild + brew upgrades, pre-update snapshots, lock.                                                                                                                                                        | `--check` matches shell `--status` on fixture APIs; one `--dry-run` + one live re-sign run; then switch the weekly plist.                                                                     |
+| **4 — `install` / `uninstall`**                             | Registry → plist generation with diff-reload, user/power/brew bootstrap, secret split (`--env`), `uninstall`.                                                                                                                                    | `install --dry-run` diff against the live Nix system reviewed line-by-line; one full install on the real Mac after a teardown loop.                                                           |
+| **5 — `daemon mount`, `bootstrap-session`, `pf`, `backup`** | Supervisor ticks + backup bundle.                                                                                                                                                                                                                | Each tick exercised live before its plist switches; `pf` ruleset golden-tested from canned `networksetup` output.                                                                             |
+| **6 — Remove Nix**                                          | Delete `flake.nix`, `services.nix`, `bootstrap_nix.sh`, `setup.sh`, `activate_services.sh`, `teardown.sh`, `repair_shell.sh` (history stays in git).                                                                                             | Fresh-machine test: copy `homelab` + `.env` → `homelab install --env …` → working system, no Nix anywhere.                                                                                    |
 
 ---
 
@@ -516,31 +536,27 @@ update covers Servarr + Caddy + brew upgrades (not NetBird); `repair-shell`
 dropped; status deferred to its own file; Rust generates all plists but
 runs only the supervisory jobs.
 
-Still open:
+Decided 2026-12-22 (see `docs/` specs): D2 — recreate `services.json` from
+scratch, generated from `homelab.toml` (greetings/tiles out of scope);
+D9 — backups to the NAS, dedicated backup user/folder, keep 2 per service;
+D10 — rebuild Caddy only on new stable base/modules; D11 — brew formula
+does not work, install downloads the NetBird app. `status`/`diagnose`
+merged and deferred; crate at repo root, aarch64/macOS 27 only, no CI,
+no brew-version pinning, `.env` deleted at end of successful install,
+`svc` password printed, install == update codepath, auto-updates off.
+Q-CAD1 — Rust `daemon sync` (300 s) queries NetBird; Caddy never does.
+Q-CAD2 — access via explicit `allowed_groups`/`disallowed_groups` in
+`homelab.toml`, disallow wins, no hierarchy mechanism. Both recorded in
+`docs/CADDY_AND_ACCESS.md` §1, §3.
 
-- **D2 — `services.json` is missing.** Recover the deployed copy from the Mac
-  (`/usr/local/services/caddy/services.json`) or recreate it from scratch?
-  Actual NetBird group names and dashboard tiles are unverified until then.
-  _Default: recover from the deployed Mac; commit a sanitised copy._
-- **D5 — Seerr and the dashboard.** Fix Seerr (install step + Caddy route),
-  keep it down, or drop it? Build the React dashboard, or keep Rust
-  generating only the `me/*.json` data? _Default: defer both; Rust scope is
-  data generation + diagnose. Seerr stays as-is (down) until decided._
-- **D9 — Backup destination and retention.** Pre-update snapshots are local
-  (`/usr/local/services/backups/`, last few per app). Weekly `homelab backup`
-  bundle: also local only, or copied to the NAS share (shares the NAS's fate,
-  but survives a Mac-disk failure)? _Default: local snapshots + weekly
-  bundle to the NAS share when mounted, retention: 4 snapshots/app, 12
-  bundles._
-- **D10 — Caddy rebuild trigger in `update`.** Rebuild every week
-  unconditionally (simple, validates the toolchain weekly), or only when
-  `xcaddy` reports a newer base Caddy version / modules are missing?
-  _Default: only when moved or missing — rebuilds are slow and touch the
-  proxy; `--rebuild-caddy` flag forces one._
-- **D11 — NetBird formula confirmation.** Verify in Phase 0 that the brew
-  `netbird` formula (not the `netbird-app` GUI cask) runs headless
-  `netbird service run` correctly. If not, the installer falls back to the
-  official release download. _Default: formula, verify before relying on it._
+Still open (answers in `docs/OPEN_QUESTIONS.md`):
+
+- **D5 — Seerr and the dashboard.** Fix Seerr, keep it down, or drop it?
+  Build the React dashboard, or keep Rust generating only data? (Q-D5)
+- Restore standalone vs. rollback-only (Q-BKP5); NAS backup user/folder
+  names (Q-BKP2); `uninstall` contract (Q-INST2); `homelab.toml` schema
+  version/deployed location (Q-CFG1/Q-CFG2); Gatekeeper on a second Mac
+  (Q-P1).
 
 ---
 
